@@ -10,7 +10,7 @@ import {
 } from "./sim.js";
 import { normalizeInput } from "./room.js";
 import { emitSignal, liveSignals } from "./crew-signals.js";
-import { addSoloBots, createBotController } from "./bots.js";
+import { addSoloBots, createBotController, setBotCount } from "./bots.js";
 
 function soloSession({ name, onState, practice, practiceForm, bots = false, botCount = bots ? 3 : 0, loadout }) {
   const id = "solo";
@@ -18,8 +18,8 @@ function soloSession({ name, onState, practice, practiceForm, bots = false, botC
   const inputs = new Map();
   addPlayer(state, id, name);
   setLoadout(state, id, loadout);
-  const crewSize = addSoloBots(state, botCount);
-  const driveCrew = crewSize ? createBotController(state) : null;
+  addSoloBots(state, botCount);
+  const driveCrew = createBotController(state);
   if (practice) startFieldPractice(state, id, practice, practiceForm);
   let previous = performance.now(),
     accumulator = 0;
@@ -28,7 +28,7 @@ function soloSession({ name, onState, practice, practiceForm, bots = false, botC
     accumulator += Math.min(0.2, (now - previous) / 1000);
     previous = now;
     while (accumulator >= STEP) {
-      driveCrew?.(inputs);
+      if (state.players.some((p) => p.isBot)) driveCrew(inputs);
       stepGame(state, inputs);
       accumulator -= STEP;
     }
@@ -41,8 +41,9 @@ function soloSession({ name, onState, practice, practiceForm, bots = false, botC
     code: "",
     practice,
     practiceForm,
-    bots: crewSize > 0,
-    botCount: crewSize,
+    get bots() { return state.players.some((p) => p.isBot); },
+    get botCount() { return state.players.filter((p) => p.isBot).length; },
+    setBots(count) { const n = setBotCount(state, id, count); if (n !== false) onState?.(state); return n; },
     hostId: id,
     rtt: 0,
     signal(kind) { return emitSignal(state, id, kind); },
@@ -163,6 +164,7 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
       },
       cabinHold(held) { send({type:"cabinHold",held}); },
       setLoadout(next) { send({ type: "loadout", loadout: next }); },
+      setBots(count) { send({ type: "bots", count }); },
       door(id, open) {
         send({ type: "door", id, open });
       },

@@ -1,6 +1,6 @@
 import { flightTime } from "./pressure.js";
 // Local crew members use the same input map, doors and player capsules as a human.
-import { addPlayer, operateDoor, toggleCabinHold, STEP } from "./sim.js";
+import { addPlayer, removePlayer, operateDoor, toggleCabinHold, STEP, MAX_PLAYERS } from "./sim.js";
 import { obstaclePresent } from "./structures.js";
 import { failureAt, visibleGround, tileIndex, cellCenter } from "./ground-collapse.js";
 import { wildfireExposureAt, waterHeightAt } from "./disasters.js";
@@ -9,7 +9,9 @@ import { CABIN_ID, isCabinRide } from "./cabin.js";
 import { cabinBotInput } from "./cabin-bot.js";
 import { localThreatAt } from "./evolving-hazards.js";
 
-const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔"];
+const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔", "BOT · 浪花", "BOT · 礁石", "BOT · 海鸥", "BOT · 锚链", "BOT · 潮声", "BOT · 星港", "BOT · 渔火", "BOT · 风帆"];
+// A room always keeps one seat for a person.
+export const BOT_LIMIT = MAX_PLAYERS - 1;
 const TAU = Math.PI * 2;
 const bearings = Array.from({length: 16}, (_, i) => [Math.cos(i * TAU / 16), Math.sin(i * TAU / 16)]);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -199,23 +201,46 @@ function flightInput(game, p, memory) {
   return best;
 }
 
+// The host sets how many bots share the room (solo or a private room, never a public match).
+// Bots fill free seats; asking for fewer removes the newest ones.
+export function setBotCount(game, requesterId, count) {
+  if (game.publicMatch || !game.hostId || requesterId !== game.hostId) return false;
+  const people = game.players.filter((p) => !p.isBot).length;
+  const want = Math.max(0, Math.min(BOT_LIMIT, (game.capacity || MAX_PLAYERS) - people, Math.floor(Number(count) || 0)));
+  let bots = game.players.filter((p) => p.isBot);
+  while (bots.length > want) {
+    removePlayer(game, bots.at(-1).id);
+    bots = bots.slice(0, -1);
+  }
+  for (let i = 1; bots.length < want && i <= NAMES.length; i++) {
+    const id = "bot-" + i;
+    if (game.players.some((p) => p.id === id)) continue;
+    const p = addPlayer(game, id, NAMES[i - 1]);
+    p.isBot = true;
+    bots.push(p);
+  }
+  game.botCount = bots.length;
+  return bots.length;
+}
 export function addSoloBots(game, count) {
   if (game.code || !game.hostId) return 0;
-  const limit = Math.max(0, Math.min(NAMES.length, Math.floor(Number(count) || 0)));
-  for (let i = 0; i < limit; i++) {
-    const p = addPlayer(game, "bot-" + (i + 1), NAMES[i]);
-    p.isBot = true;
-  }
-  return limit;
+  return setBotCount(game, game.hostId, count) || 0;
 }
 
 export function createBotController(game) {
-  const crew = game.players.filter(p => p.isBot).map(p => ({
-    p, x:0, z:0, lastJump:-10, clock:0, due:p.slot * .055, patrol:p.slot * 2 - 1,
-  }));
+  // Bots can join and leave at any time; each keeps its own steering memory.
+  const memory = new Map();
   let clock = 0, previousPhase;
   return (inputs, dt = STEP) => {
     clock += dt;
+    const crew = [];
+    for (const p of game.players) {
+      if (!p.isBot) continue;
+      let member = memory.get(p.id);
+      if (!member || member.p !== p) memory.set(p.id, member = { p, x:0, z:0, lastJump:-10, clock:0, due:p.slot * .055, patrol:p.slot * 2 - 1 });
+      crew.push(member);
+    }
+    for (const id of memory.keys()) if (!game.players.some((p) => p.id === id)) memory.delete(id);
     for (const member of crew) {
       const p = member.p;
       if (!p.alive || p.spectating || game.phase === "result") {

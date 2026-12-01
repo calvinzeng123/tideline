@@ -2367,3 +2367,10 @@ dialog.editing-touch.placing-touch {
 }
 /* While the spectator bar is up, the key hints step aside. */
 .hud:has(#spectate-panel:not([hidden])) .hud-controls { display: none; }
+.bot-stepper { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #d6ddd8; }
+.bot-stepper .bot-label { letter-spacing: 0.08em; color: var(--muted); }
+.bot-stepper button { width: 26px; height: 26px; border: 1px solid #6f7d77; border-radius: 4px; background: #17211fcc; color: #eef3ec; font-size: 16px; line-height: 1; }
+.bot-stepper button:hover { border-color: var(--lime); }
+.bot-stepper b { min-width: 1.6em; text-align: center; color: var(--lime); font-size: 15px; }
+#dock-bots { margin: 4px 0 8px; }
+#dock-bots[hidden] { display: none; }

@@ -61,7 +61,7 @@
             <div class="lobby-shortcuts">
               <button class="solo-link" data-action="solo"><i data-icon="play"></i>单人练习轮回</button>
               <button class="solo-link" data-action="shop"><i data-icon="flag"></i>换人物、买道具</button>
-              <label class="home-bots"><input type="checkbox" data-bots> 加入 3 名 BOT</label>
+              <span class="bot-stepper home-bots" data-bot-stepper></span>
             </div>
           </div>
           <div class="place">
@@ -152,6 +152,7 @@
               <small>安全岛码头</small><span id="dock-roster"></span>
             </div>
             <p id="dock-mode-description"></p>
+            <span class="bot-stepper" id="dock-bots" data-bot-stepper="room" hidden></span>
             <div class="dock-actions">
               <button
                 class="button primary"

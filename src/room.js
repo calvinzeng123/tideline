@@ -1,4 +1,5 @@
 import { emitSignal, liveSignals } from "./crew-signals.js";
+import { createBotController, setBotCount } from "./bots.js";
 import {
   operateDoor, toggleCabinHold,
   setMode,
@@ -189,6 +190,8 @@ export class Room {
         this.broadcast();
       } else if (data.type === "openingField" && setOpeningField(this.game, id, data.kind)) {
         this.broadcast();
+      } else if (data.type === "bots" && setBotCount(this.game, id, data.count) !== false) {
+        this.broadcast();
       } else if (data.type === "loadout" && setLoadout(this.game, id, data.loadout)) {
         this.broadcast();
       } else if (data.type === "mode" && setMode(this.game, id, data.mode)) {
@@ -342,7 +345,13 @@ export class Room {
       previous = now;
       for (const [id, input] of this.inputs)
         if (now - input.at > 750) this.inputs.delete(id);
+      // The room drives its own bots, so every client sees the same crew.
+      if (this.botGame !== this.game) {
+        this.botGame = this.game;
+        this.driveBots = createBotController(this.game);
+      }
       while (accumulator >= STEP) {
+        if (this.game.players.some((p) => p.isBot)) this.driveBots(this.inputs);
         stepGame(this.game, this.inputs);
         accumulator -= STEP;
       }

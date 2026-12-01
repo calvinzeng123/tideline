@@ -200,6 +200,14 @@ function placeSpectatorOnLookout(p, map) {
 }
 
 export function addPlayer(game, id, requestedName) {
+  // A full room makes way for a person by retiring its newest bot.
+  if (game.players.length >= game.capacity) {
+    const bot = game.players.filter((p) => p.isBot).at(-1);
+    if (bot) {
+      removePlayer(game, bot.id);
+      game.botCount = Math.max(0, (game.botCount || 1) - 1);
+    }
+  }
   if (game.players.length >= game.capacity)
     throw new Error("房间已满，请加入其他房间");
   const slot = spawnOffsets.findIndex(
@@ -236,7 +244,7 @@ export function addPlayer(game, id, requestedName) {
 
 export function removePlayer(game, id) {
   game.players = game.players.filter((p) => p.id !== id);
-  if (game.hostId === id) game.hostId = game.players[0]?.id || "";
+  if (game.hostId === id) game.hostId = game.players.find((p) => !p.isBot)?.id || "";
 }
 
 function enterPhase(game, phase, seconds) {

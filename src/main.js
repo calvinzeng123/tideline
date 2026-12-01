@@ -142,13 +142,20 @@ document.addEventListener(
   },
   { once: true },
 );
-const botOption = () => '<label class="bot-option"><input type="checkbox" data-bots '+(read("bots","off")==="on"?"checked":"")+'> 单人加入 3 名 BOT</label>';
-document.querySelector("[data-bots]").checked = read("bots","off")==="on";
-document.addEventListener("change",e=>{
-  if(!e.target.matches("[data-bots]")) return;
-  save("bots",e.target.checked?"on":"off");
-  document.querySelectorAll("[data-bots]").forEach(b=>b.checked=e.target.checked);
-});
+// How many bots join a solo game (0–11). Older saves only had an on/off "3 bots" switch.
+const BOT_MAX = 11;
+function savedBots() {
+  const n = Number(read("botCount", read("bots", "off") === "on" ? "3" : "0"));
+  return Math.max(0, Math.min(BOT_MAX, Number.isFinite(n) ? n : 0));
+}
+const stepperHtml = (n, scope = "") =>
+  '<span class="bot-label">BOT</span><button type="button" data-action="bots-less" data-scope="' + scope + '" aria-label="少一个 BOT">−</button><b>' + n +
+  '</b><button type="button" data-action="bots-more" data-scope="' + scope + '" aria-label="多一个 BOT">+</button>';
+function renderSteppers() {
+  for (const el of document.querySelectorAll("[data-bot-stepper]:not([data-bot-stepper=room])")) el.innerHTML = stepperHtml(savedBots());
+}
+const botOption = () => '<span class="bot-stepper bot-option" data-bot-stepper>' + stepperHtml(savedBots()) + "</span>";
+renderSteppers();
 const collapseEntry = {id:FAULT_COLLAPSE,title:"地块塌陷",english:"FAULT COLLAPSE",icon:"quake",tip:"脚下变虚或小地图闪烁时，跳到相邻的实地。最后留下的位置逐步揭晓。"};
 let selectedGame = CABIN_ID;
 function showPlaylists(selection=selectedGame) {
@@ -734,12 +741,19 @@ function processState(next) {
         : "连续穿越七岛，可以靠近队友救援。";
 
     $("#dock-roster").textContent = !session.code
-      ? (session.bots ? "1 名玩家 · 3 名 BOT" : "单人演练")
+      ? (session.botCount ? "1 名玩家 · " + session.botCount + " 名 BOT" : "单人演练")
       : (host ? "房主" : "等待房主出发") +
         " · 小队 " +
         next.players.length +
         "/" + (next.capacity || (next.mode === "classic" ? 12 : 4));
     $("#dock-start").hidden = !host || Boolean(next.publicMatch);
+    // The host (solo or a private room) picks how many bots come along.
+    const botCount = next.players.filter((p) => p.isBot).length;
+    $("#dock-bots").hidden = !host || Boolean(next.publicMatch);
+    if (!$("#dock-bots").hidden && $("#dock-bots").dataset.count !== String(botCount)) {
+      $("#dock-bots").dataset.count = String(botCount);
+      $("#dock-bots").innerHTML = stepperHtml(botCount, "room");
+    }
     $("#dock-invite").hidden = !session.code;
     $("#dock-code").hidden = !session.code;
     $("#dock-code").textContent = session.code
@@ -779,7 +793,7 @@ async function connect(mode, code = "", practice = null, practiceForm = "variant
         name: callSign,
         practice,
         practiceForm,
-        bots: mode==="solo" && read("bots","off")==="on",
+        botCount: mode==="solo" ? savedBots() : 0,
         loadout: currentLoadout(),
 
         onState: (next) => {
@@ -1544,6 +1558,19 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "playlists": showPlaylists(); break;
+    case "bots-less":
+    case "bots-more": {
+      const delta = action === "bots-more" ? 1 : -1;
+      if (e.target.closest("[data-scope]")?.dataset.scope === "room" && session?.setBots) {
+        const current = state?.players.filter((p) => p.isBot).length || 0;
+        session.setBots(Math.max(0, Math.min(BOT_MAX, current + delta)));
+        if (!session.code) save("botCount", String(Math.max(0, Math.min(BOT_MAX, current + delta))));
+      } else {
+        save("botCount", String(Math.max(0, Math.min(BOT_MAX, savedBots() + delta))));
+        renderSteppers();
+      }
+      break;
+    }
     case "shop": openShop(); break;
     case "shop-tab": openShop(e.target.closest("[data-id]").dataset.id); break;
     case "shop-buy-skin":
