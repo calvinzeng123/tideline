@@ -1,0 +1,318 @@
+{
+  "license": "CC0-1.0",
+  "channelEncoding": {
+    "baseColor": "sRGB",
+    "normal": "linear OpenGL +Y",
+    "roughness": "linear"
+  },
+  "pathBase": "materials/",
+  "surfaces": [
+    {
+      "environment": "cape",
+      "source": "https://polyhaven.com/a/aerial_grass_rock",
+      "levels": {
+        "1024": {
+          "baseColor": "moor.webp",
+          "normal": "moor-normal.webp",
+          "roughness": "moor-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/moor.webp",
+          "normal": "hd/moor-normal.webp",
+          "roughness": "hd/moor-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "cape",
+      "source": "https://polyhaven.com/a/rock_boulder_dry",
+      "levels": {
+        "1024": {
+          "baseColor": "granite.webp",
+          "normal": "granite-normal.webp",
+          "roughness": "granite-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/granite.webp",
+          "normal": "hd/granite-normal.webp",
+          "roughness": "hd/granite-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "all",
+      "source": "https://polyhaven.com/a/coast_land_rocks_01",
+      "levels": {
+        "1024": {
+          "baseColor": "shingle.webp",
+          "normal": "shingle-normal.webp",
+          "roughness": "shingle-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/shingle.webp",
+          "normal": "hd/shingle-normal.webp",
+          "roughness": "hd/shingle-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "basalt",
+      "source": "https://polyhaven.com/a/rocky_terrain_02",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/basalt-bed.webp",
+          "normal": "biomes/basalt-bed-normal.webp",
+          "roughness": "biomes/basalt-bed-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/basalt-bed.webp",
+          "normal": "hd/biomes/basalt-bed-normal.webp",
+          "roughness": "hd/biomes/basalt-bed-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "basalt",
+      "source": "https://polyhaven.com/a/dark_rock_02",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/basalt-face.webp",
+          "normal": "biomes/basalt-face-normal.webp",
+          "roughness": "biomes/basalt-face-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/basalt-face.webp",
+          "normal": "hd/biomes/basalt-face-normal.webp",
+          "roughness": "hd/biomes/basalt-face-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "dunes",
+      "source": "https://polyhaven.com/a/coast_sand_04",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/dune-bed.webp",
+          "normal": "biomes/dune-bed-normal.webp",
+          "roughness": "biomes/dune-bed-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/dune-bed.webp",
+          "normal": "hd/biomes/dune-bed-normal.webp",
+          "roughness": "hd/biomes/dune-bed-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "dunes",
+      "source": "https://polyhaven.com/a/sandstone_cracks",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/dune-face.webp",
+          "normal": "biomes/dune-face-normal.webp",
+          "roughness": "biomes/dune-face-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/dune-face.webp",
+          "normal": "hd/biomes/dune-face-normal.webp",
+          "roughness": "hd/biomes/dune-face-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "quarry walls",
+      "source": "https://polyhaven.com/a/red_brick_03",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/brick.webp",
+          "normal": "regions/brick-normal.webp",
+          "roughness": "regions/brick-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/brick.webp",
+          "normal": "hd/regions/brick-normal.webp",
+          "roughness": "hd/regions/brick-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "harbor",
+      "source": "https://polyhaven.com/a/asphalt_04",
+      "authors": [
+        "Sergej Majboroda",
+        "Jenelle van Heerden"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/quay.webp",
+          "normal": "regions/quay-normal.webp",
+          "roughness": "regions/quay-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/quay.webp",
+          "normal": "hd/regions/quay-normal.webp",
+          "roughness": "hd/regions/quay-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "farm",
+      "source": "https://polyhaven.com/a/brown_mud_dry",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/furrows.webp",
+          "normal": "regions/furrows-normal.webp",
+          "roughness": "regions/furrows-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/furrows.webp",
+          "normal": "hd/regions/furrows-normal.webp",
+          "roughness": "hd/regions/furrows-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "freight",
+      "source": "https://polyhaven.com/a/concrete_floor_02",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/concrete.webp",
+          "normal": "regions/concrete-normal.webp",
+          "roughness": "regions/concrete-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/concrete.webp",
+          "normal": "hd/regions/concrete-normal.webp",
+          "roughness": "hd/regions/concrete-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "forest",
+      "source": "https://polyhaven.com/a/forest_floor",
+      "authors": [
+        "eye-candy.xyz"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/humus.webp",
+          "normal": "regions/humus-normal.webp",
+          "roughness": "regions/humus-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/humus.webp",
+          "normal": "hd/regions/humus-normal.webp",
+          "roughness": "hd/regions/humus-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "fractured bedrock",
+      "source": "https://polyhaven.com/a/rock_face_03",
+      "artists": [
+        "Dario Barresi",
+        "Rico Cilliers"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/fault-rock.webp",
+          "normal": "regions/fault-rock-normal.webp",
+          "roughness": "regions/fault-rock-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/fault-rock.webp",
+          "normal": "hd/regions/fault-rock-normal.webp",
+          "roughness": "hd/regions/fault-rock-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "city sidewalks and arcades",
+      "source": "https://polyhaven.com/a/pavement_03",
+      "artists": [
+        "Charlotte Baglioni",
+        "Dario Barresi"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/paving.webp",
+          "normal": "regions/paving-normal.webp",
+          "roughness": "regions/paving-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/paving.webp",
+          "normal": "hd/regions/paving-normal.webp",
+          "roughness": "hd/regions/paving-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "downtown civic interiors",
+      "source": "https://polyhaven.com/a/terrazzo_tiles",
+      "artists": [
+        "Amal Kumar"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/terrazzo.webp",
+          "normal": "regions/terrazzo-normal.webp",
+          "roughness": "regions/terrazzo-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/terrazzo.webp",
+          "normal": "hd/regions/terrazzo-normal.webp",
+          "roughness": "hd/regions/terrazzo-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "dry dock steel walkways",
+      "source": "https://polyhaven.com/a/metal_plate",
+      "artists": [
+        "Rob Tuytel"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/deckPlate.webp",
+          "normal": "regions/deckPlate-normal.webp",
+          "roughness": "regions/deckPlate-rough.webp",
+          "metalness": "regions/deckPlate-metal.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/deckPlate.webp",
+          "normal": "hd/regions/deckPlate-normal.webp",
+          "roughness": "hd/regions/deckPlate-rough.webp",
+          "metalness": "hd/regions/deckPlate-metal.webp"
+        }
+      }
+    },
+    {
+      "environment": "hillside stairs and terraces",
+      "source": "https://polyhaven.com/a/cobblestone_floor_07",
+      "artists": [
+        "Rob Tuytel"
+      ],
+      "levels": {
+        "1024": {
+          "baseColor": "regions/cobble.webp",
+          "normal": "regions/cobble-normal.webp",
+          "roughness": "regions/cobble-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/regions/cobble.webp",
+          "normal": "hd/regions/cobble-normal.webp",
+          "roughness": "hd/regions/cobble-rough.webp"
+        }
+      }
+    }
+  ]
+}

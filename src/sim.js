@@ -1,0 +1,971 @@
+import { CABIN_ID, CABIN_Y, cabinArrival, cabinBodyContact, cabinBreachLoad, cabinCeilingAt,
+  cabinConstrain, cabinFloorAt, cabinHandleAt, cabinHandlePoint, cabinWalkHeight,
+  newCabin, updateCabin } from "./cabin.js";
+import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightFrame, flightContact, isFlightChallenge } from "./flight.js";
+import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
+import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
+import { getMap, FIELD_IDS } from "./terrain.js";
+import {
+  DISASTERS,
+  G,
+  calmHazard,
+  clamp,
+  updateHazard,
+  waterHeightAt,
+  weatherForces,
+} from "./disasters.js";
+import { panelSurfaceAt, nearbyRubble, resolveRubble } from "./panels.js";
+import { planCampaign, assignCompanions } from "./campaign.js";
+import { collidePlayer, stepDebris } from "./debris.js";
+import { obstaclePresent, stepDamage, stepFoundations } from "./structures.js";
+import { makeCargo, stepCargo, contactCargo } from "./salvage.js";
+
+export { DISASTERS, waterHeightAt };
+export const READY_SECONDS = 4;
+export const UNKNOWN_SECONDS = 15;
+export const WARNING_SECONDS = 8;
+export const IMPACT_SECONDS = 26;
+export const CLASSIC_IMPACT_SECONDS = 42;
+export const RECOVERY_SECONDS = 5;
+export const INTERMISSION_SECONDS = 9;
+const campaigns = new WeakMap();
+export const STEP = 1 / 60;
+export const MAX_PLAYERS = 12;
+export const EXPEDITION_PLAYERS = 4;
+const spawnOffsets = [
+  [0, 0],
+  [-1.5, 1],
+  [1.5, 1],
+  [0, 2.2],
+  [0, -1.6],
+  [-1.45, -0.85],
+  [1.45, -0.85],
+  [-2.4, 0.05],
+  [2.4, 0.05],
+  [-1.15, 2.15],
+  [1.15, 2.15],
+  [0, 0.95],
+];
+const freshSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+// Each room keeps one quiet physical outpost alive while its competition island changes.
+function makeSafeWorld(seed) {
+  const map = getMap(seed, "safe");
+  const world = {
+    seed,
+    doors: {},
+    destroyed: {},
+    cargo: makeCargo(map),
+    debris: [],
+  };
+  Object.defineProperties(world, {
+    map: { value: map },
+    phase: { value: "lobby" },
+    mode: { value: "classic" },
+    hazard: { value: calmHazard() },
+  });
+  return world;
+}
+
+function setMap(game, seed, kind, collapseChallenge = false, flight = null) {
+  game.seed = Number(seed) >>> 0;
+  game.mapKind = kind;
+  game.flight = flight;
+  game.cabin = flight===CABIN_ID ? newCabin(game.mode==="classic" ? CLASSIC_IMPACT_SECONDS : IMPACT_SECONDS,freshSeed()) : null;
+  const home = kind === "safe" ? game.safeWorld : null;
+  Object.defineProperty(game, "map", {
+    value: home?.map ?? getMap(game.seed, game.cabin ? "cabin" : flight ? "flight" : kind),
+    configurable: true,
+  });
+  Object.defineProperty(game, "groundPlan", {
+    value: collapseChallenge ? planCollapse(game.map, game.mode, freshSeed(), freshSeed() / 4294967296) : null,
+    configurable: true,
+  });
+  game.groundNotices = [];
+  game.collapse = null;
+  game.doors = home?.doors ?? {};
+  game.destroyed = home?.destroyed ?? {};
+  game.hazard = calmHazard();
+  game.strain = {};
+  game.fractures = [];
+  game.rubble = [];
+  game.disaster = null;
+  game.secondaryDisaster = null;
+  game.secondaryHazard = null;
+  game.objective = null;
+  game.debris = home?.debris ?? [];
+  game.falls = 0;
+  game.cargo = flight ? [] : home?.cargo ?? makeCargo(game.map);
+}
+
+export function newGame(code = "", seed = freshSeed(), mode = "classic") {
+  const game = {
+    code,
+    mode: mode === "expedition" ? "expedition" : "classic",
+    capacity: mode === "expedition" ? EXPEDITION_PLAYERS : MAX_PLAYERS,
+    safeSeed: Number(seed) >>> 0,
+    safeWorld: makeSafeWorld(Number(seed) >>> 0),
+    lastOutcome: null,
+    doubleHazards: false,
+    openingField: null,
+    secondaryHistory: {},
+    hostId: "",
+    phase: "lobby",
+    departureIn: null,
+    remaining: 0,
+    duration: 0,
+    elapsed: 0,
+    round: 0,
+    stage: 0,
+    completed: 0,
+    nextCycleIn: null,
+    history: [],
+    players: [],
+  };
+  campaigns.set(game, {
+    deck: [],
+    usedSeeds: new Set(),
+    knockouts: [],
+    roster: [],
+    previousTheme: null,
+  });
+  setMap(game, seed, "safe");
+  return game;
+}
+
+function spawnPlayer(map, id, name, slot) {
+  // Two open boarding lanes down the middle of the cabin avoid starting inside fixed seats.
+  const [dx, dz] = map.id==="cabin" ? [(slot%2 ? -.8 : .8), (Math.floor(slot/2)-2.5)*.91] : spawnOffsets[slot];
+  const x = map.SPAWN.x + dx,
+    z = map.SPAWN.z + dz;
+  return {
+    id,
+    name,
+    slot,
+    x,
+    z,
+    y: map.groundHeight(x, z),
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: Math.PI,
+    hp: 100,
+    alive: true,
+    grounded: true,
+    revive: 0,
+    rescues: 0,
+    wins: 0,
+    space: map.mapKind,
+    spectating: false,
+    elimination: null,
+    grace: 0,
+    ejectCooldown: 0,
+    stormFall: false,
+    dropFrom: null,
+    lost: false,
+    jumpBuffer: 0,
+    coyote: 0,
+  };
+}
+
+function placeSpectatorOnLookout(p, map) {
+  const h = map.landmark;
+  const watch = map.lookout;
+  // Twelve capsule slots on the exposed gallery, clear of the lantern, parapet and stairwell.
+  const u = ((p.slot % 4) - 1.5) * 1.08;
+  const v = (Math.floor(p.slot / 4) - 1) * 1.04;
+  p.x = watch.x + u * h.cs + v * h.sn;
+  p.z = watch.z - u * h.sn + v * h.cs;
+  p.y = h.floor + h.h;
+  p.yaw = watch.yaw + Math.PI;
+  p.spectating = true;
+}
+
+export function addPlayer(game, id, requestedName) {
+  if (game.players.length >= game.capacity)
+    throw new Error("房间已满，请加入其他房间");
+  const slot = spawnOffsets.findIndex(
+    (_, i) => !game.players.some((p) => p.slot === i),
+  );
+  const clean = String(requestedName || "")
+    .replace(/[<>\p{C}]/gu, "")
+    .trim();
+  const name = Array.from(clean).slice(0, 12).join("") || "队员 " + (slot + 1);
+  const late = game.mode === "classic" && game.mapKind === "field";
+  const player = spawnPlayer(
+    late ? game.safeWorld.map : game.map,
+    id,
+    name,
+    slot,
+  );
+  if (!late && game.cabin && game.mode==="expedition") {
+    Object.assign(player,cabinArrival(game.cabin,slot),{grace:1.75});
+  }
+  if (!late && game.collapse && game.mode === "expedition") {
+    const arrival = arrivalGround(game);
+    player.x = arrival.x;
+    player.z = arrival.z;
+    player.y = game.map.groundHeight(player.x, player.z);
+    player.grace = 1.75;
+  }
+  if (late) placeSpectatorOnLookout(player, game.safeWorld.map);
+  if (game.publicMatch && game.phase === "lobby" && game.departureIn == null)
+    game.departureIn = 9;
+  game.players.push(player);
+  if (!game.hostId) game.hostId = id;
+  return player;
+}
+
+export function removePlayer(game, id) {
+  game.players = game.players.filter((p) => p.id !== id);
+  if (game.hostId === id) game.hostId = game.players[0]?.id || "";
+}
+
+function enterPhase(game, phase, seconds) {
+  game.phase = phase;
+  game.duration = seconds;
+  game.elapsed = 0;
+  game.remaining = seconds;
+}
+
+function shuffledFlights() {
+  const stages = FLIGHT_CHALLENGES.map(({id}) => ({kind:id, theme:"flight"}));
+  for (let i = stages.length - 1; i > 0; i--) {
+    const j = freshSeed() % (i + 1);
+    [stages[i], stages[j]] = [stages[j], stages[i]];
+  }
+  return stages;
+}
+
+function arrive(game) {
+  const privateState = campaigns.get(game);
+  const last = game.history.at(-1);
+  const exercise = privateState.practice;
+  const choice = openingFieldChoice(exercise ?? game.openingField);
+  const collapseChallenge = choice?.form === "collapse";
+  const kind = choice?.kind;
+  privateState.standardField = choice?.form === "standard" || Boolean(exercise && privateState.standardPractice);
+  const fixedSeed = practiceFields[kind]?.seed;
+  const flightOpening = isFlightChallenge(kind);
+  const opening = flightOpening ? {kind, theme:"flight"} : fixedSeed === undefined ? null : { kind, theme: FIELD_IDS[fixedSeed % FIELD_IDS.length] };
+  if (exercise) {
+    privateState.deck = [opening];
+    game.history = [];
+    game.completed = 0;
+  } else if (!privateState.deck.length) {
+    if (flightOpening) {
+      const rest = shuffledFlights().filter(stage => stage.kind !== kind);
+      privateState.deck = [opening, ...rest.slice(0, 6)];
+    } else {
+      privateState.deck = planCampaign(freshSeed(), last, privateState.previousTheme, opening);
+      if (game.publicMatch) {
+        const flights = shuffledFlights();
+        const firstFlight = 1 + freshSeed() % 2;
+        for (let index = firstFlight; index < 7; index += 2) privateState.deck[index] = flights.pop();
+      }
+    }
+    if (game.mode === "classic" && game.doubleHazards)
+      assignCompanions(privateState.deck, freshSeed());
+    game.history = [];
+    game.secondaryHistory = {};
+    game.completed = 0;
+  }
+  game.openingField = null;
+  let seed = fixedSeed ?? freshSeed();
+  const theme = privateState.deck[0].theme;
+  while (fixedSeed === undefined && (
+    privateState.usedSeeds.has(seed) ||
+    seed === game.seed ||
+    seed === game.safeSeed ||
+    (theme !== "flight" && FIELD_IDS[seed % FIELD_IDS.length] !== theme)
+  ))
+    seed = (seed + 1) >>> 0;
+  privateState.usedSeeds.add(seed);
+  if (privateState.usedSeeds.size > 64)
+    privateState.usedSeeds.delete(privateState.usedSeeds.values().next().value);
+  setMap(game, seed, "field", collapseChallenge, theme === "flight" ? privateState.deck[0].kind : null);
+  privateState.previousTheme = game.map.id;
+  privateState.roster = game.players.map((p) => p.id);
+  privateState.knockouts = [];
+  game.round++;
+  game.stage = game.completed + 1;
+  respawnTeam(game);
+  enterPhase(game, "unknown", UNKNOWN_SECONDS);
+  if (exercise || game.flight) advancePhase(game);
+}
+
+export function startFieldPractice(game, id, kind, form = "variant") {
+  if (game.code || game.hostId !== id || game.phase !== "lobby" || (!Object.hasOwn(practiceFields, kind) && !isFlightChallenge(kind))) return false;
+  const collapseChallenge = kind === "quake" && form === "collapse";
+  if (!collapseChallenge && form !== "variant" && form !== "standard") return false;
+  campaigns.get(game).practice = collapseChallenge ? FAULT_COLLAPSE : kind;
+  campaigns.get(game).standardPractice = form === "standard";
+  arrive(game);
+  return true;
+}
+
+function respawn(p, map) {
+  delete p.holdPanel; delete p.driftX; delete p.driftZ; delete p.lastHit; delete p.hitAt; delete p.hitUntil;
+  const { wins, rescues } = p;
+  Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues });
+}
+
+function respawnTeam(game) {
+  for (const p of game.players) respawn(p, game.map);
+}
+
+export function setMode(game, id, mode) {
+  if (
+    game.publicMatch ||
+    game.hostId !== id ||
+    game.phase !== "lobby" ||
+    (mode === "expedition" && game.players.length > EXPEDITION_PLAYERS) ||
+    !["classic", "expedition"].includes(mode)
+  )
+    return false;
+  game.mode = mode;
+  game.capacity = mode === "expedition" ? EXPEDITION_PLAYERS : MAX_PLAYERS;
+  if (mode === "expedition") game.doubleHazards = false;
+  return true;
+}
+
+export function setOpeningField(game, id, kind) {
+  if (!game.code || game.publicMatch || game.phase !== "lobby" || game.hostId !== id) return false;
+  if (kind !== null && !openingFieldChoice(kind)) return false;
+  game.openingField = kind;
+  return true;
+}
+
+export function setDoubleHazards(game, id, enabled) {
+  if (
+    game.publicMatch ||
+    game.hostId !== id ||
+    game.phase !== "lobby" ||
+    game.mode !== "classic" ||
+    typeof enabled !== "boolean"
+  )
+    return false;
+  game.doubleHazards = enabled;
+  return true;
+}
+function secondaryContext(game) {
+  if (!game.secondaryDisaster) return null;
+  const mem = campaigns.get(game);
+  if (mem.secondary?.hazard !== game.secondaryHazard) {
+    // The second atmosphere has its own seed, strike clock and ice flux, sharing this world's terrain and responders.
+    mem.secondary = Object.assign(Object.create(game), {
+      seed: (game.seed ^ 0x55c34a27) >>> 0,
+      disaster: game.secondaryDisaster,
+      hazard: game.secondaryHazard,
+    });
+  }
+  return mem.secondary;
+}
+
+function completeClassicIsland(game) {
+  const campaign = campaigns.get(game),
+    survivors = game.players.filter(
+      (p) =>
+        p.alive &&
+        p.space === "field" &&
+        !p.spectating &&
+        campaign.roster.includes(p.id),
+    );
+  for (const p of survivors) p.wins++;
+  game.completed = game.stage;
+  game.lastOutcome = {
+    stage: game.stage,
+    round: game.round,
+    disaster: game.disaster,
+    sceneName: game.map.name,
+    survivors: survivors.map((p) => p.id),
+    survivorNames: survivors.map((p) => p.name),
+    total: campaign.roster.length,
+    knockouts: campaign.knockouts,
+  };
+  if (game.groundPlan) game.lastOutcome.challenge = FAULT_COLLAPSE;
+  if (game.secondaryDisaster)
+    game.lastOutcome.secondaryDisaster = game.secondaryDisaster;
+  setMap(game, game.safeSeed, "safe");
+  for (const p of game.players) {
+    if (p.space === "field") respawn(p, game.map);
+    else {
+      p.spectating = false;
+      p.elimination = null;
+    }
+  }
+  enterPhase(game, "intermission", INTERMISSION_SECONDS);
+}
+
+export function startRound(game, id) {
+  if (
+    !game.players.length ||
+    (game.phase === "lobby" &&
+      game.publicMatch &&
+      (game.departureIn ?? 9) > 0.00001) ||
+    id !== game.hostId ||
+    !["lobby", "result"].includes(game.phase)
+  )
+    return false;
+  if (game.phase === "result") {
+    setMap(game, game.safeSeed, "safe");
+    for (const p of game.players) {
+      respawn(p, game.map);
+      p.wins = p.rescues = 0;
+    }
+  }
+  game.departureIn = null;
+  game.nextCycleIn = null;
+  game.stage = 0;
+  game.history = [];
+  game.secondaryHistory = {};
+  game.completed = 0;
+  campaigns.get(game).deck = [];
+  enterPhase(game, "ready", READY_SECONDS);
+  return true;
+}
+
+export function operateDoor(game, id, doorId, desired) {
+  const p = game.players.find((player) => player.id === id);
+  if (!p?.alive || game.phase === "result" || typeof doorId !== "string")
+    return false;
+  const world = worldForPlayer(game, p);
+  const d = world.map.doors?.find((door) => door.id === doorId);
+  if (
+    !d ||
+    lostAt(world, d.x, d.z) ||
+    world.destroyed[d.buildingId] ||
+    world.destroyed[d.wallId] ||
+    world.destroyed[d.id] ||
+    Math.hypot(d.x - p.x, d.z - p.z) > 2.9 ||
+    Math.abs(p.y - world.map.groundHeight(d.x, d.z)) > d.height
+  )
+    return false;
+  const open = typeof desired === "boolean" ? desired : !world.doors[d.id];
+  if (!!world.doors[d.id] === open) return false;
+  if (!open) {
+    const c = Math.cos(d.rot ?? 0),
+      s = Math.sin(d.rot ?? 0);
+    if (
+      game.players.some((q) => {
+        const dx = q.x - d.x,
+          dz = q.z - d.z;
+        return (
+          q.alive &&
+          q.space === p.space &&
+          Math.abs(q.y - (d.y ?? p.y)) < 2.1 &&
+          Math.abs(dx * c - dz * s) < d.width / 2 + 0.31 &&
+          Math.abs(dx * s + dz * c) < 0.5
+        );
+      })
+    )
+      return false;
+  }
+  if (open) world.doors[d.id] = true;
+  else delete world.doors[d.id];
+  return true;
+}
+
+export function toggleCabinHold(game,id,desired) {
+  if (!game.cabin || !["warning","impact","recovery"].includes(game.phase) || typeof desired!=="boolean") return false;
+  const p=game.players.find(p=>p.id===id);
+  if (!p?.alive || p.spectating || p.space!=="field") return false;
+  if (!desired) {
+    if(p.holdPanel==null) return false;
+    delete p.holdPanel;
+    return true;
+  }
+  const panel=cabinHandleAt(game.cabin,p);
+  if(panel==null || p.holdPanel===panel) return false;
+  p.holdPanel=panel;
+  return true;
+}
+
+function worldForPlayer(game, p) {
+  return p.space === "safe" && game.mapKind === "field" ? game.safeWorld : game;
+}
+
+function constrainHorizontal(game, p, nx, nz) {
+  const map = game.map;
+  if (game.cabin) {
+    const target=cabinConstrain(game.cabin,p,nx,nz);
+    if(Math.abs(target.x-nx)>.00001) {p.vx=0;p.driftX=0;}
+    if(Math.abs(target.z-nz)>.00001) {p.vz=0;p.driftZ=0;}
+    p.x=target.x;p.z=target.z;return;
+  }
+  if (game.flight) { p.x = nx; p.z = nz; return; }
+  const radius = Math.hypot(nx, nz);
+  if (radius > map.radius) {
+    nx *= map.radius / radius;
+    nz *= map.radius / radius;
+  }
+  // Below the lip, the intact bank is a wall. A jumping player can still land on its top.
+  if (
+    lostAt(game, p.x, p.z) &&
+    !lostAt(game, nx, nz) &&
+    p.y < map.groundHeight(nx, nz) - 0.42
+  ) {
+    p.vx = p.vz = 0;
+    return;
+  }
+  for (const o of map.nearbyObstacles?.(nx, nz, 1.2) ?? map.obstacles) {
+    if (!obstaclePresent(game, o)) continue;
+    const dx = nx - o.x,
+      dz = nz - o.z,
+      clearance = o.r + 0.32;
+    if (Math.abs(dx) > clearance || Math.abs(dz) > clearance) continue;
+    const d = Math.hypot(dx, dz);
+    const base = map.groundHeight(o.x, o.z);
+    if (
+      (!o.bands ||
+        o.bands.some(
+          ([lo, hi]) => p.y + 1.65 > base + lo && p.y < base + hi - 0.02,
+        )) &&
+      d < clearance &&
+      p.y < map.groundHeight(o.x, o.z) + (o.height ?? 3.1) - 0.02
+    ) {
+      const outwardX = d ? dx / d : 1,
+        outwardZ = d ? dz / d : 0;
+      const normalVelocity = p.vx * outwardX + p.vz * outwardZ;
+      if (
+        game.phase === "impact" &&
+        ["tsunami", "tornado"].includes(game.disaster) &&
+        normalVelocity < -4.8 &&
+        !p.grace
+      ) {
+        p.hp -= Math.min(45, (-normalVelocity - 4.8) * 4.6);
+        p.grace = 0.72;
+        p.vx -= normalVelocity * outwardX * 1.18;
+        p.vz -= normalVelocity * outwardZ * 1.18;
+      }
+      nx = o.x + (d ? dx / d : 1) * clearance;
+      nz = o.z + (d ? dz / d : 0) * clearance;
+    }
+  }
+  p.x = nx;
+  p.z = nz;
+  if (game.rubble?.length && !lostAt(game, p.x, p.z)) resolveRubble(game, p);
+}
+
+function movePlayer(
+  game,
+  p,
+  input,
+  dt,
+  strikePulse,
+  secondary,
+  secondaryPulse,
+  machinery,
+) {
+  const map = game.map;
+  if (!p.alive) {
+    if (game.cabin && !p.lost && !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z))) {
+      p.grounded=false;p.revive=0;p.vy-=G*dt;p.y+=p.vy*dt;
+      if(p.y<0) {p.lost=true;p.vy=0;}
+    }
+    if (lostAt(game, p.x, p.z) && !p.lost) {
+      p.grounded = false;
+      p.vy -= G * dt;
+      p.y += p.vy * dt;
+      p.revive = 0;
+      if (p.y < map.groundHeight(p.x, p.z) - 7) {
+        p.lost = true;
+        p.vy = 0;
+      }
+    }
+    return;
+  }
+  const unsupported = lostAt(game, p.x, p.z);
+  if (unsupported) p.grounded = false;
+  p.grace = Math.max(0, p.grace - dt);
+  const ground = game.cabin ? CABIN_Y : map.groundHeight(p.x, p.z),
+    surface = waterHeightAt(game.hazard, p.x, p.z);
+  const wet = unsupported || game.cabin ? 0 : clamp((surface - p.y) / 1.4, 0, 1);
+  let x = Number(input?.x),
+    z = Number(input?.z);
+  if (!Number.isFinite(x)) x = 0;
+  if (!Number.isFinite(z)) z = 0;
+  const length = Math.max(1, Math.hypot(x, z));
+  x /= length;
+  z /= length;
+  if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)) ||
+      game.cabin.breaks.some(e=>e.id===p.holdPanel))) delete p.holdPanel;
+  const gripAnchor = p.holdPanel!=null && game.cabin ? cabinHandlePoint(p.holdPanel) : null;
+  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet);
+  const traction = wet > 0.4 ? 2.4 : p.grounded ? 9 : (x || z) ? 5.8 : 0.9,
+    grip = 1 - Math.exp(-traction * dt);
+  // External momentum decays separately so steering cannot instantly cancel a blow.
+  const oldDriftX = p.driftX || 0, oldDriftZ = p.driftZ || 0;
+  let steerX = p.vx - oldDriftX, steerZ = p.vz - oldDriftZ;
+  steerX += (x * speed - steerX) * grip;
+  steerZ += (z * speed - steerZ) * grip;
+  p.vx = steerX;
+  p.vz = steerZ;
+  if (game.flight) {
+    const decay = Math.exp(-dt * (gripAnchor ? 9 : p.grounded ? 1.5 : 0.6));
+    p.driftX = oldDriftX * decay;
+    p.driftZ = oldDriftZ * decay;
+    p.vx += p.driftX;
+    p.vz += p.driftZ;
+    if (game.cabin && machinery) {
+      // Ground friction damps sliding. A latched passenger braces on a damped, compliant handrail.
+      const load=(gripAnchor ? .15 : p.grounded ? .83 : 1)*dt;
+      const breach=cabinBreachLoad(game.cabin,p.x,p.y,p.z);
+      p.driftX+=(machinery.ax+breach.ax)*load; p.driftZ+=(machinery.az+breach.az)*load;
+    }
+    if (gripAnchor) {
+      steerX=(gripAnchor.x-Math.sign(gripAnchor.x)*.43-p.x)*5.5;
+      steerZ=(gripAnchor.z-p.z)*5.5;
+    }
+    const hit = machinery && (game.cabin ? cabinBodyContact(game.cabin,p) : flightContact(machinery,p));
+    if (hit && (hit.continuous || p.lastHit !== hit.key || game.elapsed >= p.hitUntil)) {
+      const scale = hit.continuous ? dt : 1;
+      p.driftX += hit.vx * scale;
+      p.driftZ += hit.vz * scale;
+      p.vy += hit.vy * scale;
+      p.hp -= hit.damage * scale;
+      if (!hit.continuous) {
+        if(hit.body) {
+          // A light case rebounds more than a loaded trolley after transferring momentum.
+          const recoil=hit.body.kind==="cart"?.82:1.5;
+          hit.body.vx-=hit.vx*recoil; hit.body.vz-=hit.vz*recoil;
+          hit.body.spin+=Math.min(2.4,Math.hypot(hit.vx,hit.vz)*.35);
+        }
+        p.lastHit = hit.key;
+        p.hitUntil = game.elapsed + 0.85;
+        p.hitAt = game.elapsed;
+        if (hit.vy > 0) { p.grounded = false; p.coyote = 0; }
+      }
+    }
+    p.vx = steerX + p.driftX;
+    p.vz = steerZ + p.driftZ;
+  }
+  if (gripAnchor) p.yaw=Math.atan2(gripAnchor.x-p.x,gripAnchor.z-p.z);
+  else if (x * x + z * z > 0.015) p.yaw = Math.atan2(x, z);
+  p.jumpBuffer = input?.jump ? 0.13 : Math.max(0, (p.jumpBuffer || 0) - dt);
+  if (input?.jump) input.jump = false;
+  p.coyote = p.grounded ? 0.085 : Math.max(0, (p.coyote || 0) - dt);
+  if (p.jumpBuffer > 0 && p.coyote > 0) {
+    p.vy = 5.5;
+    p.grounded = false;
+    p.jumpBuffer = p.coyote = 0;
+  }
+  const stormLift = game.flight || unsupported
+    ? 0
+    : weatherForces(game, map, p, wet, ground, dt, strikePulse);
+  let cause = game.disaster;
+  if (!unsupported && secondary && p.hp > 0) {
+    weatherForces(secondary, map, p, 0, ground, dt, secondaryPulse);
+    if (p.hp <= 0) cause = secondary.disaster;
+  }
+  if (!unsupported && game.debris.length) {
+    const before = p.hp;
+    collidePlayer(game, p);
+    if (before > 0 && p.hp <= 0) cause = "debris";
+  }
+  if (!game.flight && !unsupported) contactCargo(game, p);
+  const beforeContact = p.hp;
+  constrainHorizontal(game, p, p.x + p.vx * dt, p.z + p.vz * dt);
+  if (beforeContact > 0 && p.hp <= 0) cause = "collision";
+  // Submerged capsule volume controls buoyancy, relative vertical velocity damps the bob.
+  const broken = lostAt(game, p.x, p.z);
+  if (broken && p.dropFrom == null) p.dropFrom = p.y;
+  if (!broken) p.dropFrom = null;
+  const inertialLift=game.cabin && machinery ? machinery.ay*(gripAnchor ? .10 : 1) : 0;
+  p.vy += (-G + inertialLift + (broken ? 0 : wet * (14.6 - p.vy * 3.6) + stormLift)) * dt;
+  const previousFeet = p.y;
+  p.y += p.vy * dt;
+  let floor = game.cabin ? cabinWalkHeight(game.cabin,p.x,p.z,previousFeet) : broken ? -Infinity :
+    map.walkHeight?.(p.x, p.z, previousFeet, game.destroyed) ??
+    map.groundHeight(p.x, p.z);
+  if (!broken && p.vy <= 0)
+    for (const block of game.debris) {
+      if (block.kind !== "panel") continue;
+      const top = panelSurfaceAt(block, p.x, p.z);
+      if (top != null && previousFeet >= top - 0.14)
+        floor = Math.max(floor, top);
+    }
+  if (!broken && p.vy <= 0 && game.rubble?.length) {
+    for (const block of nearbyRubble(game, p.x, p.z)) {
+      const top = panelSurfaceAt(block, p.x, p.z);
+      if (top != null && previousFeet >= top - 0.38)
+        floor = Math.max(floor, top);
+    }
+  }
+  if (game.flight && previousFeet < FLIGHT_DECK_Y - .08) floor = -Infinity;
+  const roof = game.cabin ? cabinCeilingAt(game.cabin,p.x,p.z) : broken ? null : map.roofHeight(p.x, p.z, game.destroyed);
+  if (roof != null) {
+    if (previousFeet >= roof - 0.025 && p.vy <= 0)
+      floor = Math.max(floor, roof);
+    else if (
+      p.vy > 0 &&
+      previousFeet < roof - 0.18 &&
+      p.y + 1.72 > roof - 0.18
+    ) {
+      p.y = Math.max(floor, roof - 0.18 - 1.72);
+      p.vy = 0;
+    }
+  }
+  p.grounded = p.y <= floor + 0.018 && p.vy <= 0;
+  if (game.phase === "impact" && p.y - floor > 2) p.stormFall = true;
+  if (p.grounded) {
+    if (
+      (game.phase === "impact" || p.stormFall) &&
+      p.vy < -10 &&
+      p.grace === 0 &&
+      p.hp > 0
+    ) {
+      p.hp -= Math.min(70, (-p.vy - 10) * 7);
+      if (p.hp <= 0) cause = "fall";
+    }
+    p.stormFall = false;
+    p.y = floor;
+    p.vy = 0;
+  }
+  if (broken && p.y < Math.min(p.dropFrom, ground) - 7) {
+    p.hp = 0;
+    p.lost = true;
+    cause = "collapse";
+  }
+  if (game.flight && p.y < 0) {
+    p.hp = 0;
+    p.lost = true;
+    cause = game.cabin ? "cabin-fall" : "overboard";
+  }
+  if (p.hp <= 0) {
+    p.hp = 0;
+    p.alive = false;
+    delete p.holdPanel;
+
+    if (Number.isFinite(floor) && p.grounded) p.y = floor;
+    p.vx = p.vy = p.vz = 0;
+    return cause ?? "collision";
+  }
+}
+
+function separateResponders(game, players) {
+  // Resolve overlapping standing capsules in the horizontal plane. A downed teammate stays reachable.
+  for (let i = 0; i < players.length; i++) {
+    const a = players[i];
+    if (!a.alive) continue;
+    for (let j = i + 1; j < players.length; j++) {
+      const b = players[j];
+      if (!b.alive || Math.abs(a.y - b.y) > 1.6) continue;
+      const dx = b.x - a.x,
+        dz = b.z - a.z,
+        d2 = dx * dx + dz * dz;
+      if (d2 >= 0.68 * 0.68) continue;
+      const d = Math.sqrt(d2),
+        nx = d > 1e-6 ? dx / d : 1,
+        nz = d > 1e-6 ? dz / d : 0;
+      const correction = (0.68 - d) * 0.5;
+      constrainHorizontal(
+        game,
+        a,
+        a.x - correction * nx,
+        a.z - correction * nz,
+      );
+      constrainHorizontal(
+        game,
+        b,
+        b.x + correction * nx,
+        b.z + correction * nz,
+      );
+      if (!game.flight && !lostAt(game, a.x, a.z))
+        a.y = Math.max(a.y, game.map.groundHeight(a.x, a.z));
+      if (!game.flight && !lostAt(game, b.x, b.z))
+        b.y = Math.max(b.y, game.map.groundHeight(b.x, b.z));
+      const approach = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+      if (approach > 0) {
+        const impulse = approach * 0.5;
+        a.vx -= nx * impulse;
+        a.vz -= nz * impulse;
+        b.vx += nx * impulse;
+        b.vz += nz * impulse;
+      }
+    }
+  }
+}
+
+function rescueTeam(game, dt) {
+  for (const p of game.players) {
+    if (p.alive || p.lost || lostAt(game,p.x,p.z) ||
+        (game.cabin && (!Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)) || p.y<CABIN_Y-.09))) continue;
+    const helper = game.players.find(
+      (h) =>
+        h.alive &&
+        !lostAt(game, h.x, h.z) &&
+        (!game.cabin || (Number.isFinite(cabinFloorAt(game.cabin,h.x,h.z)) && h.y>=CABIN_Y-.09)) &&
+        distance(h, p) <= 2.6 &&
+        Math.abs(h.y - p.y) < 2.3,
+    );
+    p.revive = helper ? Math.min(1, p.revive + dt / 3) : 0;
+    if (p.revive >= 1) {
+      p.alive = true;
+      p.hp = 48;
+      p.revive = 0;
+      p.grace = 2.5;
+      helper.rescues++;
+    }
+  }
+}
+
+function advancePhase(game) {
+  if (["ready", "recovery", "intermission"].includes(game.phase))
+    return arrive(game);
+  if (game.phase === "unknown") {
+    const stage = campaigns.get(game).deck.shift();
+    game.disaster = stage.kind;
+    if (game.groundPlan || campaigns.get(game).standardField) game.hazard.variant = null;
+    if (stage.secondary) {
+      game.secondaryDisaster = stage.secondary;
+      game.secondaryHazard = calmHazard();
+      game.secondaryHistory[game.stage] = stage.secondary;
+    }
+    game.history.push(game.disaster);
+    if (game.groundPlan) advanceCollapse(game, 0);
+    const warningSeconds = game.groundPlan ? WARNING_TIME : WARNING_SECONDS - Math.floor((game.stage - 1) / 2);
+    enterPhase(game, "warning", warningSeconds);
+    if (game.cabin) game.cabin.t=-warningSeconds;
+    if (!game.flight) updateHazard(game, game.map);
+    if (game.secondaryDisaster) updateHazard(secondaryContext(game), game.map);
+    return;
+  }
+  if (game.phase === "warning") {
+    game.fractures = [];
+    enterPhase(
+      game,
+      "impact",
+      game.mode === "classic" ? CLASSIC_IMPACT_SECONDS : IMPACT_SECONDS,
+    );
+    if(game.cabin) game.cabin.t=0;
+    if (!game.flight) updateHazard(game, game.map);
+    if (game.secondaryDisaster) updateHazard(secondaryContext(game), game.map);
+    return;
+  }
+  if (game.mode === "classic") return completeClassicIsland(game);
+  game.completed = game.stage;
+  if (game.completed === 7) {
+    enterPhase(game, "result", 12);
+    game.nextCycleIn = 12;
+    return;
+  }
+  game.debris = [];
+  game.hazard = calmHazard();
+  enterPhase(game, "recovery", RECOVERY_SECONDS);
+}
+
+export function stepGame(game, inputs, dt = STEP) {
+  if (!game.players.length) return;
+  if (game.phase === "result") {
+    if (game.nextCycleIn !== null) {
+      game.nextCycleIn = Math.max(0, game.nextCycleIn - dt);
+      game.remaining = game.nextCycleIn;
+      if (game.nextCycleIn < 0.00001) {
+        game.nextCycleIn = null;
+        inputs.clear();
+        arrive(game);
+      }
+    }
+    return;
+  }
+  const timed = game.phase !== "lobby";
+  if (timed) {
+    game.elapsed += dt;
+    game.remaining = Math.max(0, game.duration - game.elapsed);
+  }
+  const violent = game.phase === "impact";
+  if (game.collapse && (violent || game.phase === "warning")) {
+    advanceCollapse(game, game.elapsed + (violent ? WARNING_TIME : 0));
+    stepFoundations(game);
+    for (const [id, at] of game.groundPlan.buildings)
+      if (at <= game.collapse.t) game.destroyed[id] = true;
+  }
+  const pulse =
+    !game.flight && (violent || game.phase === "warning") && updateHazard(game, game.map);
+  const secondary = secondaryContext(game),
+    secondaryPulse =
+      secondary &&
+      (violent || game.phase === "warning") &&
+      updateHazard(secondary, game.map);
+  const machinery = game.cabin ? updateCabin(game,dt) :
+    game.flight && violent ? flightFrame(game.flight,game.seed,game.elapsed) : null;
+  if (!game.flight) {
+    if (violent) stepDamage(game, dt, pulse, secondary, secondaryPulse);
+    stepDebris(game, game.map, dt);
+    stepCargo(game, game.map, dt);
+  }
+  const residents = [],
+    competitors = [];
+  for (const p of game.players) {
+    (worldForPlayer(game, p) === game ? competitors : residents).push(p);
+  }
+  if (game.mapKind === "field") {
+    const home = game.safeWorld;
+    stepCargo(home, home.map, dt);
+    for (const p of residents) movePlayer(home, p, inputs.get(p.id), dt, false);
+    separateResponders(home, residents);
+  }
+  for (const p of competitors) {
+    const cause = movePlayer(
+      game,
+      p,
+      inputs.get(p.id),
+      dt,
+      pulse,
+      secondary,
+      secondaryPulse,
+      machinery,
+    );
+    const missed = !cause && violent && game.remaining<.00001 && p.alive && (
+      (game.collapse && lostAt(game,p.x,p.z)) ||
+      (game.cabin && (!Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)) || p.y<CABIN_Y-.09)));
+    const eliminationCause=cause || (game.cabin ? "cabin-fall" : "collapse");
+    if(missed){p.hp=0;p.alive=false;p.lost=true;}
+    if ((cause || missed) && game.mode === "classic" && p.space === "field") {
+      const elapsed = Math.round(game.elapsed * 10) / 10;
+      campaigns
+        .get(game)
+        .knockouts.push({
+          id: p.id,
+          name: p.name,
+          cause: eliminationCause,
+          elapsed,
+        });
+      respawn(p, game.safeWorld.map);
+      placeSpectatorOnLookout(p, game.safeWorld.map);
+      p.elimination = { cause: eliminationCause, elapsed };
+      inputs.delete(p.id);
+    }
+  }
+  if (competitors.length > 1)
+    separateResponders(
+      game,
+      competitors.filter((p) => p.space === game.mapKind),
+    );
+  if (game.mode === "expedition") rescueTeam(game, dt);
+  if (
+    game.mode === "expedition" &&
+    (violent || game.phase === "recovery") &&
+    game.players.every((p) => !p.alive)
+  ) {
+    enterPhase(game, "result", 0);
+    return;
+  }
+  if (!timed && game.publicMatch) {
+    game.departureIn = Math.max(0, (game.departureIn ?? 9) - dt);
+    if (game.departureIn < 0.00001) {
+      inputs.clear();
+      startRound(game, game.hostId);
+    }
+  }
+  if (timed && game.remaining < 0.00001) {
+    if (
+      ["ready", "recovery", "intermission"].includes(game.phase) ||
+      (violent && game.mode === "classic")
+    )
+      inputs.clear();
+    advancePhase(game);
+  }
+}

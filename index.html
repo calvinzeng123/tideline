@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#111817" />
+    <meta
+      name="description"
+      content="从安全岛出发，与队友在港口、山林和城区躲避海啸、山火与风暴。支持电脑及手机联机。"
+    />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <title>潮界 TIDELINE · 灾害生存</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <button class="brand" data-action="home" aria-label="潮界行动大厅">
+          <img src="/mark.svg" alt="" /><strong>TIDELINE</strong>
+        </button>
+        <nav aria-label="主导航">
+          <button class="nav-active" data-action="home">
+            <i data-icon="grid"></i>行动大厅</button
+          ><button data-action="guide"><i data-icon="book"></i>生存手册</button>
+        </nav>
+        <div class="header-tools">
+          <button
+            class="icon-button audio-toggle"
+            data-action="sound"
+            aria-label="开启音效"
+          ></button
+          ><button class="icon-button" data-action="settings" aria-label="设置">
+            <i data-icon="settings"></i></button
+          ><span class="header-rule"></span
+          ><button class="profile" data-action="profile">
+            <b data-icon="user"></b><span id="profile-name">生存者</span>
+          </button>
+        </div>
+      </header>
+      <main id="home">
+        <section class="hero" aria-label="潮界灾害生存">
+          <div class="hero-art"></div>
+          <div class="hero-shade"></div>
+          <div class="hero-content">
+            <div class="eyebrow">
+              <span class="slants"></span>MULTIPLAYER SURVIVAL
+            </div>
+            <h1>TIDELINE</h1>
+            <h2>潮界<span class="title-slash"> / </span>未知群岛</h2>
+            <p id="hero-line">
+              进入颠簸的高空客舱，从开裂的地板撤到完整舱段。也可以选择机翼上的巨球与摆锤，或登岛追踪火线与浪头。
+            </p>
+            <div class="hero-actions">
+              <button class="button primary" data-action="playlists"><i data-icon="grid"></i>选择玩法</button>
+              <button class="button secondary" data-action="match">
+                <i data-icon="play"></i>快速匹配</button
+              ><button class="button secondary" data-action="create">
+                <i data-icon="users"></i>创建联机房间
+              </button>
+            </div>
+            <div class="lobby-shortcuts">
+              <button class="solo-link" data-action="join">
+                <i data-icon="enter"></i>用房间码加入</button
+              ><button class="solo-link" data-action="solo">
+                <i data-icon="play"></i>单人进入安全岛
+              </button><label class="home-bots"><input type="checkbox" data-bots> 单人加入 3 名 BOT</label><button class="solo-link" data-action="replay">
+                <i data-icon="play"></i>实机破坏回放
+              </button>
+            </div>
+          </div>
+          <div class="place">
+            <i data-icon="crosshair"></i
+            ><span>安全岛码头 <b>/</b> RESCUE HARBOR</span>
+          </div>
+          <div class="hero-ticks" aria-hidden="true"></div>
+        </section>
+        <section class="scenarios" aria-labelledby="scenario-heading">
+          <div class="section-head">
+            <h2 id="scenario-heading">
+              <i class="section-mark"></i>灾害图鉴 <small>FIELD GUIDE</small>
+            </h2>
+            <div class="catalog-controls">
+              <button id="previous-card" aria-label="上一组灾害">‹</button>
+              <div class="scenario-counter">
+                <span id="active-number">01</span> <b>/</b> 07
+              </div>
+              <button id="next-card" aria-label="下一组灾害">›</button>
+            </div>
+          </div>
+          <div
+            class="cards"
+            id="cards"
+            role="group"
+            aria-label="灾害生存图鉴"
+          ></div>
+        </section>
+        <footer>
+          <span><i data-icon="network"></i>经典生存最多 12 人同场</span
+          ><span>TIDELINE<span class="footer-divider">/</span>V12.0</span>
+        </footer>
+      </main>
+      <main id="game" hidden>
+        <canvas id="world" aria-label="随机海岛三维游戏场景"></canvas>
+        <div id="hazard-lens" aria-hidden="true"></div>
+        <div id="damage-vignette" aria-hidden="true"></div>
+        <div class="hud">
+          <div class="hud-top">
+            <div class="hud-title">
+              <span id="hud-phase"></span><strong id="hud-name"></strong>
+            </div>
+            <div class="compass">
+              <small id="compass-degrees">000°</small
+              ><span id="compass-cardinal">N</span>
+            </div>
+            <div class="hud-tools">
+              <button class="glass-icon audio-toggle" data-action="sound" aria-label="切换游戏声音"></button>
+              <button class="glass-icon crew-button" data-action="roster" aria-label="房间生还榜"><i data-icon="users"></i><b id="crew-count">1</b></button>
+              <button class="glass-icon" id="signal-open" data-action="signals" aria-label="队伍呼叫"><i data-icon="radio"></i></button>
+              <button
+                data-action="game-menu"
+                class="glass-icon"
+                aria-label="游戏菜单"
+              >
+                <i data-icon="menu"></i>
+              </button>
+            </div>
+          </div>
+          <div class="objective">
+            <i id="objective-icon" data-icon="flag"></i><span id="objective-text"></span
+            ><b id="objective-distance"></b>
+          </div>
+          <div class="telemetry" id="telemetry"></div>
+          <button
+            id="threat-bearing"
+            data-action="face-threat"
+            title="转向灾源"
+            hidden
+          >
+            <i data-icon="crosshair"></i><span></span>
+          </button>
+          <div id="cycle-track" aria-label="灾害轮回进度"></div>
+          <div id="down-msg" hidden></div>
+          <section id="arrival-panel" hidden aria-label="岛屿倒计时">
+            <div class="arrival-copy">
+              <small id="arrival-label"></small
+              ><strong id="arrival-title"></strong>
+            </div>
+            <b id="arrival-count"></b><span class="arrival-track"><i></i></span>
+          </section>
+          <section id="reveal-banner" hidden role="status">
+            <i id="reveal-icon"></i>
+            <div>
+              <small>灾情确认</small><strong id="reveal-title"></strong>
+            </div>
+          </section>
+          <section id="dock-panel" hidden aria-label="安全岛登船">
+            <div class="dock-line">
+              <small>安全岛码头</small><span id="dock-roster"></span>
+            </div>
+            <div id="mode-pick" role="group" aria-label="玩法模式">
+              <button
+                data-action="choose-mode"
+                data-mode="classic"
+                aria-pressed="true"
+              >
+                经典生存</button
+              ><button
+                data-action="choose-mode"
+                data-mode="expedition"
+                aria-pressed="false"
+              >
+                七岛远征
+              </button>
+            </div>
+            <label class="double-setting"
+              ><input id="double-hazards" type="checkbox" />启用双灾轮次</label
+            >
+            <label id="opening-field-label" hidden>首站
+              <select id="opening-field" aria-label="房间首站"><option value="">随机发现</option></select>
+            </label>
+            <p id="dock-mode-description"></p>
+            <div class="dock-actions">
+              <button
+                class="button primary"
+                data-action="start"
+                id="dock-start"
+              >
+                登船出发 <i data-icon="enter"></i></button
+              ><button
+                class="button secondary"
+                data-action="share"
+                id="dock-invite"
+              >
+                <i data-icon="users"></i>邀请队友
+              </button>
+            </div>
+            <button
+              data-action="copy-code"
+              id="dock-code"
+              title="复制房间码"
+            ></button>
+          </section>
+          <section id="island-outcome" hidden aria-label="本岛生还名单">
+            <div class="outcome-head">
+              <small id="outcome-place"></small
+              ><strong id="outcome-next"></strong>
+            </div>
+            <h3 id="outcome-title"></h3>
+            <div id="outcome-members"></div>
+          </section>
+          <div id="spectate-panel" hidden>
+            <div class="observer-label"><small id="observer-label">安全岛</small><strong id="spectate-call"></strong></div>
+            <button data-action="look-offshore" aria-label="面向灾害岛">望向海岛</button>
+            <button data-action="spectate-prev" aria-label="上一位队员" hidden>‹</button>
+            <button data-action="spectate-next" aria-label="下一位队员" hidden>›</button>
+            <button data-action="spectate-toggle">跟随队员</button>
+            <button data-action="retry-practice" hidden>重试本场</button>
+          </div>
+          <button id="crew-signal" data-action="face-signal" hidden><i data-icon="radio"></i><span></span></button>
+          <button id="door-action" data-action="door" hidden>
+            <kbd>E</kbd><i data-icon="enter"></i><span></span>
+          </button>
+          <span id="damage-readout" hidden role="status"></span>
+          <div class="lower-left">
+            <div class="health">
+              <i data-icon="heart"></i>
+              <div>
+                <div class="health-status">
+                  <span id="player-call"></span
+                  ><strong id="hp-number">100</strong>
+                </div>
+                <div class="health-track"><b id="hp-bar"></b></div>
+              </div>
+            </div>
+            <div id="squad-list"></div>
+          </div>
+          <div id="map-caption"></div>
+          <button class="radar" data-action="atlas" aria-label="展开海岛地图">
+            <canvas
+              id="map"
+              width="192"
+              height="192"
+              aria-label="海岛地图"
+            ></canvas>
+          </button>
+          <div class="hud-controls">
+            <kbd>W A S D</kbd> 移动 <kbd>空格</kbd> 跳跃 <kbd>Shift</kbd> 奔跑
+            <kbd>E</kbd> <span id="interaction-hint">开关门</span> <kbd>拖动</kbd> 环顾
+          </div>
+        </div>
+        <div class="touch-controls">
+          <div id="stick"><i></i></div>
+          <button id="jump" aria-label="跳跃"><i data-icon="jump"></i></button>
+        </div>
+      </main>
+    </div>
+    <div id="touch-insets" aria-hidden="true"></div>
+    <dialog id="modal">
+      <div class="modal-top">
+        <span id="modal-kicker"></span
+        ><button class="icon-button" id="modal-close" aria-label="关闭">
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <div id="modal-body"></div>
+    </dialog>
+    <div role="status" id="toast" hidden></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

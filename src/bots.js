@@ -1,0 +1,236 @@
+// Local crew members use the same input map, doors and player capsules as a human.
+import { addPlayer, operateDoor, toggleCabinHold, STEP } from "./sim.js";
+import { obstaclePresent } from "./structures.js";
+import { failureAt, visibleGround, tileIndex, cellCenter } from "./ground-collapse.js";
+import { wildfireExposureAt, waterHeightAt } from "./disasters.js";
+import { flightDeckHeight, flightFrame, flightContact } from "./flight.js";
+import { CABIN_ID } from "./cabin.js";
+import { cabinBotInput } from "./cabin-bot.js";
+import { localThreatAt } from "./evolving-hazards.js";
+
+const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔"];
+const TAU = Math.PI * 2;
+const bearings = Array.from({length: 16}, (_, i) => [Math.cos(i * TAU / 16), Math.sin(i * TAU / 16)]);
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const WAIT = {x: 0, z: 0, jump: false, sprint: false};
+
+function refuge(game, p, clock) {
+  if (game.mode === "expedition") {
+    const victim = game.players.find(q => !q.alive && !q.lost && q.space === p.space);
+    if (victim) return {point: victim, stop: 1.4};
+  }
+  const {map, disaster} = game;
+  const spot = map.targets?.[disaster];
+  if (!spot) {
+    const leader = game.players.find(q => !q.isBot && q.alive && q.space === p.space && !q.spectating);
+    const hub = leader || map.SPAWN;
+    const angle = p.slot * 2.1 + Math.floor(clock / 5) * .8;
+    return {point: {x: hub.x + Math.cos(angle) * 3.6, z: hub.z + Math.sin(angle) * 3.6}, stop: .8};
+  }
+  const building = map.buildingAt(spot.x, spot.z, game.destroyed);
+  if (building?.door && map.buildingAt(p.x, p.z, game.destroyed) !== building) {
+    if (distance(p, building.door) > 2.55) return {point: building.access, stop: .1};
+    if (!game.doors[building.door.id]) operateDoor(game, p.id, building.door.id, true);
+  }
+  // Choose separate spots with enough room to revive and move past one another.
+  const angle = p.slot * 2.1;
+  return {point: {x: spot.x + Math.cos(angle) * 1.24, z: spot.z + Math.sin(angle) * 1.24}, stop: .7};
+}
+
+function isBlocked(game, p, x, z) {
+  for (const o of game.map.nearbyObstacles(x, z)) {
+    if (o.doorId || Math.hypot(o.x - x, o.z - z) > o.r + .36) continue;
+    if (!obstaclePresent(game, o)) continue;
+    const base = game.map.groundHeight(o.x, o.z);
+    if (p.y >= base + (o.height ?? 3.1) - .02) continue;
+    if (!o.bands || o.bands.some(([lo, hi]) => p.y + 1.65 > base + lo && p.y < base + hi - .02)) return true;
+  }
+  return false;
+}
+
+function danger(game, x, z, y, board) {
+  const h = game.hazard, map = game.map;
+  let risk = 0;
+  if (board) {
+    const time = failureAt(board, x, z) - game.collapse.t;
+    if (time < 4.1) risk += time <= 0 ? 100 : 10 + (4.1 - time) * 2;
+  }
+  if (game.phase === "impact" && h) {
+    if (h.fire) risk += wildfireExposureAt(map, h.fire, x, z, y, game.destroyed, game.doors) * 14;
+    if (h.strike?.time < .12) risk += Math.max(0, h.strike.radius + 1 - distance(h.strike, {x,z})) * 1.65;
+    if (h.crest) risk += Math.max(0, waterHeightAt(h, x, z) - y) * 1.45;
+    if (Number.isFinite(h.twisterX) && !map.protectedAt("tornado", x, z, game.destroyed)) {
+      risk += Math.max(0, h.radius - Math.hypot(h.twisterX - x, h.twisterZ - z)) * .54;
+    }
+  }
+  return risk;
+}
+
+function tileExit(game, p, board) {
+  if (!board || failureAt(board, p.x, p.z) - game.collapse.t > 4.1) return null;
+  const index = tileIndex(board, p.x, p.z);
+  if (index < 0) return null;
+  const row = Math.floor(index / board.side), col = index % board.side;
+  let closest = null, best = Infinity;
+  for (let dz = -3; dz <= 3; dz++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      const i = col + dx, j = row + dz;
+      if (i < 0 || i >= board.side || j < 0 || j >= board.side) continue;
+      const dest = cellCenter(board, j * board.side + i);
+      if (failureAt(board, dest.x, dest.z) - game.collapse.t <= 4.1 ||
+          game.map.groundHeight(dest.x, dest.z) <= .2 || isBlocked(game, p, dest.x, dest.z)) continue;
+      const d = distance(p, dest);
+      if (d < best) { best = d; closest = dest; }
+    }
+  }
+  return closest;
+}
+
+function islandInput(game, p, memory, clock) {
+  const map = game.map;
+  const board = game.collapse && visibleGround(map, game);
+  const threat = localThreatAt(game, p);
+  const exit = tileExit(game, p, board);
+  const task = refuge(game, p, clock);
+  // Finish the crossing before returning to a shelter on the other side of a live front.
+  if (game.phase !== "impact" || (memory.dodge && game.elapsed > memory.dodge.until)) memory.dodge = null;
+  if (threat) {
+    const e = threat.event;
+    const cross = Math.abs((p.z - e.z) * e.dx - (p.x - e.x) * e.dz);
+    const stride = Math.max(1, e.radius + 2.7 - cross);
+    memory.dodge = {x:p.x + threat.escapeX * stride, z:p.z + threat.escapeZ * stride,
+      until:e.start + e.lead + e.duration};
+  }
+  let goal = task.point;
+  if (exit) goal = exit;
+  else if (memory.dodge) goal = memory.dodge;
+
+  const hereRisk = danger(game, p.x, p.z, p.y, board);
+  const fromGoal = distance(p, goal);
+  if (!exit && !threat && fromGoal < task.stop && hereRisk < 1) return WAIT;
+
+  let best = null, bestScore = -Infinity;
+  const ux = fromGoal > .01 ? (goal.x - p.x) / fromGoal : 1;
+  const uz = fromGoal > .01 ? (goal.z - p.z) / fromGoal : 0;
+  const nearDoor = map.nearestDoor(p.x, p.z, 1.95, game.destroyed);
+  if (nearDoor && !game.doors[nearDoor.id]) {
+    const doorX = nearDoor.x - p.x, doorZ = nearDoor.z - p.z;
+    if (doorX * ux + doorZ * uz > .1 && Math.abs(doorX * uz - doorZ * ux) < .95)
+      operateDoor(game, p.id, nearDoor.id, true);
+  }
+  // The short probe models the capsule, the long probe steers around wall ends and open cracks.
+  for (const [cos, sin] of bearings) {
+    const dx = cos * ux - sin * uz, dz = cos * uz + sin * ux;
+    const x = p.x + dx * 4.4, z = p.z + dz * 4.4;
+    let score = (fromGoal - Math.hypot(goal.x - x, goal.z - z)) * 1.2 +
+      (memory.x * dx + memory.z * dz) * .9;
+    if (isBlocked(game, p, p.x + dx * .9, p.z + dz * .9)) score -= 19;
+    if (isBlocked(game, p, p.x + dx * 2.1, p.z + dz * 2.1)) score -= 8;
+    if (isBlocked(game, p, x, z)) score -= 2.8;
+    const height = map.groundHeight(x, z);
+    if (height < .25) score -= 15;
+    score -= danger(game, x, z, height, board);
+    if (board && failureAt(board, p.x + dx * 2, p.z + dz * 2) <= game.collapse.t) score -= 70;
+    if (score > bestScore) { bestScore = score; best = {x: dx, z: dz}; }
+  }
+  const speed = Math.hypot(p.vx, p.vz);
+  return {...best, sprint: !!(threat || exit || hereRisk > 1 || fromGoal > 5),
+    jump: p.grounded && speed < 1 && clock - memory.lastJump > 1.7 && fromGoal > 2.5};
+}
+
+const flightPatrol = [
+  {x:0,z:-12}, {x:0,z:1}, {x:-14,z:4}, {x:0,z:3},
+  {x:0,z:15}, {x:0,z:4}, {x:15,z:5}, {x:0,z:2},
+];
+const arrivalTimes = [.19, .39, .61, .83, 1.05, 1.28];
+function flightInput(game, p, memory) {
+  const sec = game.phase === "impact" ? game.elapsed : -game.remaining;
+  const frames = arrivalTimes.map(t => flightFrame(game.flight, game.seed, sec + t));
+  let goal = flightPatrol[memory.patrol % flightPatrol.length];
+  if (distance(p, goal) < 4.1) goal = flightPatrol[++memory.patrol % flightPatrol.length];
+  const {wind, warnings} = frames[0];
+  if (wind) goal = {x:-wind.dx * 15, z:3 - wind.dz * 13};
+  if (game.flight === "flight-gate") {
+    const gap = warnings.find(mark => mark.style === "mint");
+    const gate = frames[0].bodies[0];
+    if (gate && gap && (p.z - gate.z) * Math.sign(gate.vz) > -1.1)
+      goal = {x:gap.x, z:Math.max(-12,Math.min(12,p.z))};
+  }
+  const advance = distance(p, goal);
+  let bestScore = -Infinity, best = WAIT;
+  const canJump = !wind && p.grounded && memory.clock - memory.lastJump > 1;
+  for (const [dx, dz] of [[0, 0], ...bearings]) {
+    for (const jump of (canJump ? [false,true] : [false])) {
+      let score = (memory.x * dx + memory.z * dz) * .54 - (jump ? 1.8 : 0);
+      for (let i = 0; i < frames.length; i++) {
+        const t = arrivalTimes[i];
+        // Blend out present velocity rather than granting the bot an instantaneous turn.
+        const inertia = (1 - Math.exp(-7 * t)) / 7;
+        const damping = p.grounded && !jump ? 1.5 : .6;
+        const driftTime = (1 - Math.exp(-damping * t)) / damping;
+        const driftX = p.driftX || 0, driftZ = p.driftZ || 0;
+        const gust = frames[i].wind;
+        const windTravel = (t - driftTime) / damping * (gust?.acceleration || 0);
+        const x = p.x + (p.vx - driftX) * inertia + dx * (t - inertia) * 6.2 +
+          driftX * driftTime + (gust?.dx || 0) * windTravel;
+        const z = p.z + (p.vz - driftZ) * inertia + dz * (t - inertia) * 6.2 +
+          driftZ * driftTime + (gust?.dz || 0) * windTravel;
+        const deck = flightDeckHeight(x, z);
+        if (!Number.isFinite(deck)) {score -= 85 / (i + 1); break;}
+        const y = Math.max(deck, p.y + (jump ? 5.5 : p.vy) * t - 4.905 * t * t);
+        const hit = flightContact(frames[i], {x, y, z, grounded:y <= deck + .01});
+        if (sec >= 0 && frames[i].warnings.some(mark => mark.style === "amber" && mark.level > .9 &&
+          Math.abs(x - mark.x) < mark.w * .5 + .35 && Math.abs(z - mark.z) < mark.d * .5 + .35))
+          score -= .9;
+        if (hit) {
+          if (hit.continuous) {
+            // Into-wind travel helps only when the gust would otherwise carry the bot off the edge.
+            const blown = flightDeckHeight(x + hit.vx * .6, z + hit.vz * .6);
+            score -= Number.isFinite(blown) ? .7 : 18;
+            score -= (dx * hit.vx + dz * hit.vz) * .14;
+          } else score -= (14 + Math.min(20, hit.damage || 0)) / (1 + i * .38);
+        }
+        if (i === frames.length - 1) score += advance - Math.hypot(x - goal.x, z - goal.z);
+      }
+      if (score > bestScore) { bestScore = score; best = {x:dx,z:dz,jump,sprint:true}; }
+    }
+  }
+  return best;
+}
+
+export function addSoloBots(game, count) {
+  if (game.code || !game.hostId) return 0;
+  const limit = Math.max(0, Math.min(NAMES.length, Math.floor(Number(count) || 0)));
+  for (let i = 0; i < limit; i++) {
+    const p = addPlayer(game, "bot-" + (i + 1), NAMES[i]);
+    p.isBot = true;
+  }
+  return limit;
+}
+
+export function createBotController(game) {
+  const crew = game.players.filter(p => p.isBot).map(p => ({
+    p, x:0, z:0, lastJump:-10, clock:0, due:p.slot * .055, patrol:p.slot * 2 - 1,
+  }));
+  let clock = 0, previousPhase;
+  return (inputs, dt = STEP) => {
+    clock += dt;
+    for (const member of crew) {
+      const p = member.p;
+      if (!p.alive || p.spectating || game.phase === "result") {
+        inputs.delete(p.id);
+        continue;
+      }
+      if (clock < member.due && previousPhase === game.phase && inputs.has(p.id)) continue;
+      member.due = clock + .17 + p.slot * .018;
+      member.clock = clock;
+      const move = game.flight === CABIN_ID ? cabinBotInput(game,p,toggleCabinHold)
+        : game.flight ? flightInput(game,p,member) : islandInput(game,p,member,clock);
+      if (move.jump) member.lastJump = clock;
+      member.x = move.x;
+      member.z = move.z;
+      inputs.set(p.id, {...move});
+    }
+    previousPhase = game.phase;
+  };
+}

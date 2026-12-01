@@ -1,0 +1,123 @@
+{
+  "license": "CC0-1.0",
+  "channelEncoding": {
+    "baseColor": "sRGB",
+    "normal": "linear OpenGL +Y",
+    "roughness": "linear"
+  },
+  "pathBase": "materials/",
+  "surfaces": [
+    {
+      "environment": "cape",
+      "source": "https://polyhaven.com/a/aerial_grass_rock",
+      "levels": {
+        "1024": {
+          "baseColor": "moor.webp",
+          "normal": "moor-normal.webp",
+          "roughness": "moor-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/moor.webp",
+          "normal": "hd/moor-normal.webp",
+          "roughness": "hd/moor-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "cape",
+      "source": "https://polyhaven.com/a/rock_boulder_dry",
+      "levels": {
+        "1024": {
+          "baseColor": "granite.webp",
+          "normal": "granite-normal.webp",
+          "roughness": "granite-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/granite.webp",
+          "normal": "hd/granite-normal.webp",
+          "roughness": "hd/granite-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "all",
+      "source": "https://polyhaven.com/a/coast_land_rocks_01",
+      "levels": {
+        "1024": {
+          "baseColor": "shingle.webp",
+          "normal": "shingle-normal.webp",
+          "roughness": "shingle-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/shingle.webp",
+          "normal": "hd/shingle-normal.webp",
+          "roughness": "hd/shingle-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "basalt",
+      "source": "https://polyhaven.com/a/rocky_terrain_02",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/basalt-bed.webp",
+          "normal": "biomes/basalt-bed-normal.webp",
+          "roughness": "biomes/basalt-bed-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/basalt-bed.webp",
+          "normal": "hd/biomes/basalt-bed-normal.webp",
+          "roughness": "hd/biomes/basalt-bed-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "basalt",
+      "source": "https://polyhaven.com/a/dark_rock_02",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/basalt-face.webp",
+          "normal": "biomes/basalt-face-normal.webp",
+          "roughness": "biomes/basalt-face-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/basalt-face.webp",
+          "normal": "hd/biomes/basalt-face-normal.webp",
+          "roughness": "hd/biomes/basalt-face-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "dunes",
+      "source": "https://polyhaven.com/a/coast_sand_04",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/dune-bed.webp",
+          "normal": "biomes/dune-bed-normal.webp",
+          "roughness": "biomes/dune-bed-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/dune-bed.webp",
+          "normal": "hd/biomes/dune-bed-normal.webp",
+          "roughness": "hd/biomes/dune-bed-rough.webp"
+        }
+      }
+    },
+    {
+      "environment": "dunes",
+      "source": "https://polyhaven.com/a/sandstone_cracks",
+      "levels": {
+        "1024": {
+          "baseColor": "biomes/dune-face.webp",
+          "normal": "biomes/dune-face-normal.webp",
+          "roughness": "biomes/dune-face-rough.webp"
+        },
+        "2048": {
+          "baseColor": "hd/biomes/dune-face.webp",
+          "normal": "hd/biomes/dune-face-normal.webp",
+          "roughness": "hd/biomes/dune-face-rough.webp"
+        }
+      }
+    }
+  ]
+}

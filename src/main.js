@@ -1,0 +1,1644 @@
+import { CABIN_ID, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
+import {deckSound,cabinSound} from "./audio.js";
+import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
+import {HAZARD_VARIANTS} from "./disasters.js";
+import {FAULT_COLLAPSE, practiceFields} from "./practice-fields.js";
+import "./style.css";
+import { icon, drawIcons } from "./icons.js";
+import { scenarios, scenarioById } from "./catalog.js";
+import { openSession } from "./network.js";
+import { controls } from "./controls.js";
+import { loadTouchLayout, applyTouchLayout } from "./touch-layout.js";
+import { touchEditorMarkup, mountTouchEditor } from "./touch-editor.js";
+import {
+  setAudio,
+  weatherSound,
+  cue,
+  impactSound,
+  structuralSound,
+  groundSound,
+  coastalSound,
+} from "./audio.js";
+import { visibleGround, failureAt } from "./ground-collapse.js";
+import { radar } from "./radar.js";
+import { nearbyThreat, relativeBearing } from "./threat-cues.js";
+import { hazardTitle, hazardTip, hazardAdvice, mapHazardKeys } from "./field-guidance.js";
+import { getMap } from "./terrain.js";
+import { SIGNALS } from "./crew-signals.js";
+
+const $ = (selector) => document.querySelector(selector);
+const modal = $("#modal"),
+  body = $("#modal-body"),
+  canvas = $("#world");
+const read = (key, fallback) => {
+  try {
+    return localStorage.getItem("tideline-" + key) || fallback;
+  } catch {
+    return fallback;
+  }
+};
+const save = (key, value) => {
+  try {
+    localStorage.setItem("tideline-" + key, value);
+  } catch {}
+};
+const escapeText = (value) =>
+  String(value).replace(
+    /[&<>"']/g,
+    (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        ch
+      ],
+  );
+
+let callSign = read(
+  "name",
+  "生存者 " + String(Math.floor(Math.random() * 900) + 100),
+);
+let quality = read("quality", "auto"),
+  sound = false,
+  currentDialog = "",
+  session = null,
+  world = null;
+let worldFactory, offshoreDirection, following = false,
+  worldSeed,
+  cameraRound = "";
+let state = null,
+  frame = 0,
+  previous = 0,
+  lastHud = 0,
+  renderToken = "",
+  connection = 0,
+  previousPhase = "";
+let toastTimer = 0,
+  didTrySound = false, arrivalTime = 0, guidedCamera = null, guidedRound = "";
+let touchLayout = loadTouchLayout(read("touch-layout-v1", "{}"));
+let releaseTouchEditor, touchReturn;
+applyTouchLayout(touchLayout);
+const drawMap = radar($("#map"));
+const input = controls(
+  canvas,
+  () =>
+    Boolean(
+      session &&
+        world &&
+        !modal.open &&
+        state &&
+        state.phase !== "result" &&
+        !following,
+    ),
+  () => Boolean(world && session && !modal.open && state?.phase !== "result"),
+  () => touchLayout.sensitivity / 100,
+);
+input.view.firstPerson = read("camera", "third") === "first";
+const sceneModule = () => import("./world.js");
+function notice(text) {
+  $("#toast").textContent = text;
+  $("#toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("#toast").hidden = true), 3400);
+}
+function setProfile(value) {
+  callSign =
+    Array.from(value.trim().replace(/[<>\p{C}]/gu, ""))
+      .slice(0, 12)
+      .join("") || "生存者";
+  save("name", callSign);
+  $("#profile-name").textContent = callSign;
+}
+setProfile(callSign);
+function updateSoundButton() {
+  document.querySelectorAll(".audio-toggle").forEach((b) => {
+    b.innerHTML = icon(sound ? "sound" : "mute");
+    b.setAttribute("aria-label", sound ? "关闭音效" : "开启音效");
+    b.title = sound ? "关闭音效" : "开启音效";
+  });
+}
+async function toggleSound(enable = !sound) {
+  try {
+    await setAudio(enable);
+    sound = enable;
+    save("sound", sound ? "on" : "off");
+    updateSoundButton();
+    if (currentDialog === "settings") settings();
+  } catch (e) {
+    notice(e.message);
+  }
+}
+document.addEventListener(
+  "pointerdown",
+  () => {
+    if (!didTrySound && read("sound", "off") === "on") {
+      didTrySound = true;
+      toggleSound(true);
+    }
+  },
+  { once: true },
+);
+const botOption = () => '<label class="bot-option"><input type="checkbox" data-bots '+(read("bots","off")==="on"?"checked":"")+'> 单人加入 3 名 BOT</label>';
+document.querySelector("[data-bots]").checked = read("bots","off")==="on";
+document.addEventListener("change",e=>{
+  if(!e.target.matches("[data-bots]")) return;
+  save("bots",e.target.checked?"on":"off");
+  document.querySelectorAll("[data-bots]").forEach(b=>b.checked=e.target.checked);
+});
+const collapseEntry = {id:FAULT_COLLAPSE,title:"地块塌陷",english:"FAULT COLLAPSE",icon:"quake",tip:"脚下变虚或小地图闪烁时，跳到相邻的实地。最后留下的位置逐步揭晓。"};
+let selectedGame = CABIN_ID;
+function showPlaylists(selection=selectedGame) {
+  selectedGame=selection;
+  const item=scenarioById[selection] || collapseEntry;
+  const flight=isFlightChallenge(selection), art=flight ? selection : selection===FAULT_COLLAPSE ? "quake" : selection;
+  const choiceGroup=(label,items)=>'<fieldset class="mission-group"><legend>'+label+'</legend>'+items.map(s=>
+    '<button type="button" class="mission-choice" data-action="select-mission" data-id="'+s.id+'" aria-pressed="'+(s.id===selection)+'">'+s.title+'</button>').join("")+'</fieldset>';
+  const html='<div class="mission-browser"><div class="mission-poster" style="background-image:url(/art/'+art+'.webp)"><span>'+item.english+'</span><strong>'+item.title+'</strong></div>'+
+    '<div class="mission-list">'+choiceGroup("客舱生存",[CABIN_CHALLENGE])+choiceGroup("飞行甲板",FLIGHT_CHALLENGES)+choiceGroup("自然灾害",scenarios)+choiceGroup("地形挑战",[collapseEntry])+'</div>'+
+    '<div class="mission-brief"><p>'+item.tip+'</p>'+botOption()+'<div class="modal-actions"><button class="button primary" data-action="launch-mission">开始单人</button><button class="button secondary" data-action="host-mission">与好友联机</button></div></div></div>';
+  const scroll=body.querySelector(".mission-list")?.scrollTop || 0;
+  show("选择玩法","行动大厅",html,"missions");
+  body.querySelector(".mission-list").scrollTop=scroll;
+}
+function showCollapseEntry() {
+  show("地块塌陷挑战", "赤岩矿镇", `<img class="manual-art" src="/art/quake.webp" alt="">
+    <p>地基即将失效时，脚下的土层会变虚，小地图上相应位置会亮起。你有 4 秒越到邻地。最后两块地会暂时并存，直到其中一块出现预警。</p>
+    ${botOption()}<div class="modal-actions"><button class="button primary" data-action="practice" data-field="quake" data-form="collapse">进入塌陷挑战</button></div>`, "guide");
+}
+function showDisasterEntry(id, preferredForm = "variant") {
+  const item = scenarioById[id];
+  if (!item) return;
+  const field = practiceFields[id];
+  const variant = HAZARD_VARIANTS[field.variant];
+  const forms = preferredForm === "standard" ? ["standard", "variant"] : ["variant", "standard"];
+  const buttons = forms.map((form, index) =>
+    `<button class="button ${index ? "secondary" : "primary"}" data-action="practice" data-field="${id}" data-form="${form}">${form === "standard" ? "常规 · " + item.title : "演练" + variant.name}</button>`
+  ).join("");
+  show(
+    item.title,
+    "FIELD GUIDE  /  " + item.english,
+    '<img class="manual-art" src="/art/' +
+      item.id +
+      '.webp" alt=""><p>' +
+      item.tip +
+      `</p><div class="practice-guide">
+        <div class="practice-place"><strong>${field.mapName}</strong><span>单人演练</span></div>
+        <p>${variant.name}：${variant.tip}</p>
+        ${botOption()}
+        <div class="modal-actions">
+          ${buttons}
+        </div>
+        ${id === "quake" ? '<button class="solo-link" data-action="collapse-guide">地块塌陷挑战</button>' : ""}
+        </div>`,
+    "guide",
+  );
+}
+$("#cards").innerHTML = scenarios
+  .map(
+    (s, i) =>
+      '<button class="card" data-scenario="' +
+      s.id +
+      '" aria-label="查看' +
+      s.title +
+      '避险方法"><span class="card-photo" style="background-image:url(/art/' +
+      s.id +
+      '.webp)"></span><span class="card-top"><i class="card-type">' +
+      icon(s.icon) +
+      '</i></span><span class="card-bottom"><span><strong>' +
+      s.title +
+      "</strong><small>" +
+      s.english +
+      '</small></span><span class="card-id"><em>D / </em>0' +
+      (i + 1) +
+      "</span></span></button>",
+  )
+  .join("");
+const gallery = $("#cards");
+function scrollCatalog(direction) {
+  const card = gallery.querySelector(".card");
+  if (card)
+    gallery.scrollBy({
+      left:
+        direction *
+        (card.offsetWidth + parseFloat(getComputedStyle(gallery).gap)),
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+}
+function updateCatalogButtons() {
+  const first = gallery.firstElementChild;
+  if (first)
+    $("#active-number").textContent = String(
+      1 +
+        Math.round(
+          gallery.scrollLeft /
+            (first.offsetWidth + parseFloat(getComputedStyle(gallery).gap)),
+        ),
+    ).padStart(2, "0");
+  $("#previous-card").disabled = gallery.scrollLeft < 3;
+  $("#next-card").disabled =
+    gallery.scrollLeft + gallery.clientWidth >= gallery.scrollWidth - 3;
+}
+$("#previous-card").onclick = () => scrollCatalog(-1);
+$("#next-card").onclick = () => scrollCatalog(1);
+gallery.addEventListener("scroll", updateCatalogButtons, { passive: true });
+window.addEventListener("resize", updateCatalogButtons);
+requestAnimationFrame(updateCatalogButtons);
+drawIcons();
+updateSoundButton();
+
+const openingPicker = $("#opening-field");
+for (const [kind, field] of Object.entries(practiceFields)) {
+  const group = document.createElement("optgroup");
+  group.label = field.mapName + " · " + scenarioById[kind].title;
+  group.append(new Option("常规 · " + scenarioById[kind].title, "standard:" + kind), new Option(HAZARD_VARIANTS[field.variant].name, kind));
+  openingPicker.append(group);
+}
+const flightOptions = document.createElement("optgroup");
+flightOptions.label = "模型飞机 · 甲板挑战";
+for (const item of FLIGHT_CHALLENGES) flightOptions.append(new Option(item.title,item.id));
+openingPicker.append(flightOptions);
+openingPicker.add(new Option("高空客舱 · 客舱解体", CABIN_ID));
+openingPicker.add(new Option("赤岩矿镇 · 地块塌陷挑战", FAULT_COLLAPSE));
+openingPicker.onchange = () => session?.setOpeningField?.(openingPicker.value || null);
+$("#double-hazards").onchange = (e) =>
+  session?.setDoubleHazards(e.target.checked);
+let releasePortrait, drawAtlas;
+function clearPortrait() {
+  releasePortrait?.();
+  releasePortrait = null;
+}
+function stopReplay() {
+  const video = body.querySelector("video[src]");
+  if (!video) return;
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+}
+function show(title, kicker, html, type, lock = false) {
+  releaseTouchEditor?.();
+  releaseTouchEditor = null;
+  clearPortrait();
+  stopReplay();
+  currentDialog = type;
+  modal.classList.toggle("editing-touch", type === "touch-layout");
+  $("#modal-kicker").textContent = kicker;
+  $("#modal-close").hidden = lock;
+  body.innerHTML = "<h2>" + title + "</h2>" + html;
+  if (!modal.open) modal.showModal();
+  input.reset();
+}
+function hide() {
+  releaseTouchEditor?.();
+  releaseTouchEditor = null;
+  modal.classList.remove("editing-touch");
+  drawAtlas = null;
+  stopReplay();
+  clearPortrait();
+  currentDialog = "";
+  if (modal.open) modal.close();
+  input.reset();
+}
+function closeModal() {
+  if (currentDialog === "touch-layout") {
+    returnFromTouchEditor();
+    return;
+  }
+  if (currentDialog === "invite") {
+    hide();
+    return;
+  }
+  if (
+    currentDialog === "lobby" ||
+    currentDialog === "result" ||
+    currentDialog === "loading"
+  )
+    return;
+  hide();
+}
+$("#modal-close").onclick = closeModal;
+modal.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closeModal();
+});
+modal.addEventListener("click", (e) => {
+  if (e.target !== modal) return;
+  const r = modal.getBoundingClientRect();
+  if (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  )
+    closeModal();
+});
+function guide() {
+  show(
+    "生存手册",
+    "FIELD MANUAL",
+    [...scenarios,CABIN_CHALLENGE,...FLIGHT_CHALLENGES]
+      .map(
+        (s) =>
+          '<div class="guide-line"><i>' +
+          icon(s.icon) +
+          "</i><div><strong>" +
+          s.title +
+          "</strong><small>" +
+          s.tip +
+          "</small></div></div>",
+      )
+      .join("") +
+      "<p>电脑使用 WASD 或方向键移动，Shift 奔跑，空格跳跃，拖动画面环顾，靠近门按 E 开关。手机用摇杆移动，滑动画面转向，在设置里可移动按键、调整大小。</p><p>登岛后有 15 秒观察地形。常规灾害揭晓后，首两站有 8 秒预警。航程越往后越紧，第七站只有 5 秒。海水会淹没街道和低层房间，山火沿火线蔓延，龙卷风会卷起附近的物体。打开小地图能看到本轮灾情。</p><p>经典生存每站独立计分，出局后在安全岛观战。七岛远征连续经过七站，在倒地队友身边停留 3 秒可以救援。</p>",
+    "guide",
+  );
+}
+function returnFromTouchEditor() {
+  const origin = touchReturn;
+  hide();
+  if (origin === "menu") gameMenu();
+  else settings();
+}
+function editTouchLayout() {
+  touchReturn = currentDialog;
+  show("自定义触控布局", "TOUCH CONTROLS", touchEditorMarkup, "touch-layout");
+  session?.input({ x: 0, z: 0, jump: false, sprint: false });
+  releaseTouchEditor = mountTouchEditor(body, touchLayout, (draft) => {
+    touchLayout = draft;
+    save("touch-layout-v1", JSON.stringify(touchLayout));
+    applyTouchLayout(touchLayout);
+    returnFromTouchEditor();
+  }, returnFromTouchEditor);
+}
+function settings() {
+  show(
+    "设置",
+    "SETTINGS",
+    '<label class="setting-row">画质<select id="quality"><option value="auto">自适应</option><option value="low">流畅</option><option value="high">高画质</option></select></label><div class="setting-row"><span>环境与提示音</span><button class="button secondary" data-action="sound">' +
+      icon(sound ? "sound" : "mute") +
+      (sound ? "已开启" : "已关闭") +
+      '</button></div><label class="setting-row">视角<select id="camera-mode"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><div class="setting-row"><span>手机操作</span><button class="button secondary" data-action="touch-layout">自定义触控布局</button></div>',
+    "settings",
+  );
+  $("#camera-mode").value = input.view.firstPerson ? "first" : "third";
+  $("#camera-mode").onchange = (e) => {
+    input.view.firstPerson = e.target.value === "first";
+    save("camera", e.target.value);
+  };
+  $("#quality").value = quality;
+  $("#quality").onchange = (e) => {
+    quality = e.target.value;
+    save("quality", quality);
+    world?.setQuality(quality);
+  };
+}
+function profile() {
+  show(
+    "生存者代号",
+    "PLAYER PROFILE",
+    '<div class="portrait"><canvas id="portrait" aria-label="队员实时三维外观，拖动旋转"></canvas><small>拖动旋转</small></div><form id="profile-form"><label class="field">队友看到的名字<input id="nickname" maxlength="12" required autocomplete="nickname"></label><button class="button primary">保存代号</button></form>',
+    "profile",
+  );
+  const portrait = $("#portrait");
+  import("./portrait.js")
+    .then(({ showPortrait }) => {
+      if (portrait.isConnected) releasePortrait = showPortrait(portrait);
+    })
+    .catch(() => {
+      if (portrait.isConnected) portrait.parentElement.hidden = true;
+    });
+  $("#nickname").value = callSign;
+  $("#profile-form").onsubmit = (e) => {
+    e.preventDefault();
+    setProfile($("#nickname").value);
+    hide();
+  };
+}
+function joinForm(code = "", error = "") {
+  show(
+    "加入房间",
+    "JOIN SQUAD",
+    '<form id="join-form"><label class="field">输入好友的 6 位房间码<input class="code" id="room-input" required maxlength="6" minlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="房间码"></label><p class="form-error" role="alert"></p><button class="button primary">' +
+      icon("enter") +
+      "加入房间</button></form>",
+    "join",
+  );
+  $("#room-input").value = code;
+  $(".form-error").textContent = error;
+  $("#join-form").onsubmit = (e) => {
+    e.preventDefault();
+    connect("join", $("#room-input").value.trim().toUpperCase());
+  };
+}
+function clearInvitation() {
+  const url = new URL(location.href);
+  if (url.searchParams.has("room")) {
+    url.searchParams.delete("room");
+    history.replaceState(null, "", url);
+  }
+}
+async function clipboard(value, done) {
+  try {
+    if (!navigator.clipboard) throw Error();
+    await navigator.clipboard.writeText(value);
+    notice(done);
+  } catch {
+    const holder = document.createElement("textarea");
+    holder.value = value;
+    holder.style.cssText = "position:fixed;left:-10000px";
+    (modal.open ? modal : document.body).append(holder);
+    holder.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {}
+    holder.remove();
+    if (ok) notice(done);
+    else window.prompt("请复制以下内容", value);
+  }
+}
+let localAddress = "";
+const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+  location.hostname,
+);
+if (isLoopback) {
+  fetch("/api/lan")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      localAddress = data?.address || "";
+    })
+    .catch(() => {});
+}
+function inviteUrl() {
+  const link = new URL(
+    location.hostname.endsWith(".chatgpt.site")
+      ? "https://tideline-coastal-survival.45q6mmm655.workers.dev/"
+      : location.href,
+  );
+  if (isLoopback && localAddress) link.hostname = localAddress;
+  link.searchParams.set("room", session.code);
+  link.hash = "";
+  return link.href;
+}
+async function showInvite() {
+  if (!session) return;
+  const code = escapeText(session.code),
+    canShare = !isLoopback || localAddress;
+  show(
+    "邀请队友",
+    "SQUAD INVITE",
+    '<div id="invitation-code"></div><p>' +
+      (canShare
+        ? "手机扫描二维码即可带入房间码，再点「加入房间」。"
+        : "在同一 Wi-Fi 的手机打开电脑的局域网游戏地址，输入房间码。") +
+      '</p><div class="room-code"><small>房间码</small><strong>' +
+      code +
+      '</strong></div><div class="modal-actions">' +
+      (canShare
+        ? '<button class="button primary" data-action="copy-invite">' +
+          icon("link") +
+          "复制邀请链接</button>"
+        : "") +
+      '<button class="button secondary" data-action="back-room">返回房间</button></div>',
+    "invite",
+    true,
+  );
+  if (!canShare) return;
+  const link = inviteUrl();
+  try {
+    const { default: makeQR } = await import("qrcode-generator");
+    if (currentDialog !== "invite") return;
+    const qr = makeQR(0, "M");
+    qr.addData(link);
+    qr.make();
+    $("#invitation-code").innerHTML = qr.createSvgTag({
+      cellSize: 4,
+      margin: 16,
+      scalable: true,
+    });
+  } catch {
+    notice("可复制邀请链接或发送房间码");
+  }
+}
+function stageIcons(history = [], stage = 0, completed = 0) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const s = scenarioById[history[i]];
+    const description = "第 " + (i + 1) + " 站 · " + (s?.title || "尚未揭晓");
+    const css = i < completed ? "done" : i === stage - 1 ? "active" : "";
+    return (
+      '<span class="' +
+      css +
+      '" title="' +
+      description +
+      '" aria-label="' +
+      description +
+      '">' +
+      (s ? icon(s.icon) : "·") +
+      "</span>"
+    );
+  }).join("");
+}
+function cameraPlayer(snapshot = state) {
+  const own = snapshot.players.find((p) => p.id === session?.id);
+  return (following && own?.spectating && spectator(snapshot)) || own;
+}
+function localScene(snapshot, player) {
+  const space = player?.space || snapshot.mapKind;
+  const inHarbor = space === "safe" && snapshot.mapKind === "field";
+  const local = inHarbor ? {
+    ...snapshot, ...snapshot.safeWorld, seed: snapshot.safeSeed,
+    mapKind: "safe", flight:null, cabin:null, hazard: {}, disaster: null, objective: null, collapse: null,
+    secondaryDisaster: null, secondaryHazard: null, strain: {}, fractures: [], rubble: [],
+  } : snapshot;
+  return {
+    ...local,
+    players: snapshot.players.filter((p) => (p.space || snapshot.mapKind) === space),
+    signals: (snapshot.signals || []).filter((s) => s.space === space && s.seed === local.seed),
+  };
+}
+function currentMap(snapshot = state) {
+  const player = cameraPlayer(snapshot);
+  return player?.space === "safe" && snapshot.mapKind === "field"
+    ? getMap(snapshot.safeSeed, "safe") : getMap(snapshot.seed, snapshot.flight === CABIN_ID ? "cabin" : snapshot.flight ? "flight" : snapshot.mapKind);
+}
+function mapSummary() {
+  return (
+    '<div class="map-key"><strong>' +
+    escapeText(currentMap().name) +
+    '</strong><span class="map-code">群岛航程 ' +
+    state.round +
+    "</span></div>"
+  );
+}
+function lobby() {
+  hide();
+}
+function result() {
+  const me = state.players.find((p) => p.id === session.id),
+    host = session.id === state.hostId;
+  show(
+    state.completed === 7
+      ? me?.alive
+        ? "七灾生还"
+        : "小队完成轮回"
+      : "行动结束",
+    "AFTER ACTION REPORT",
+    mapSummary(state.seed) +
+      '<p><span class="result-stages">' +
+      (state.completed || 0) +
+      ' / 7</span>　已度过灾害</p><div class="cycle-stage-list">' +
+      stageIcons(state.history, state.stage, state.completed) +
+      "</div>" +
+      (Number.isFinite(state.nextCycleIn)
+        ? '<p id="restart-countdown">小队将在 ' +
+          Math.ceil(state.nextCycleIn) +
+          " 秒后转移至新地图</p>"
+        : "") +
+      "<p>" +
+      state.players.filter((p) => p.alive).length +
+      " / " +
+      state.players.length +
+      " 人生还 · 共登陆 " +
+      state.round +
+      " 座岛屿</p>" +
+      state.players
+        .map(
+          (p) =>
+            '<div class="result-row"><span>' +
+            escapeText(p.name) +
+            "</span><small>" +
+            (p.alive ? "生还" : p.lost ? "已出局" : "倒地") +
+            " · 救援 " +
+            p.rescues +
+            " 次</small></div>",
+        )
+        .join("") +
+      '<div class="modal-actions">' +
+      (host
+        ? '<button class="button primary" data-action="start">再来一局</button>'
+        : "") +
+      '<button class="button secondary" data-action="leave">返回大厅</button></div>',
+    "result",
+    true,
+  );
+}
+function leave() {
+  connection++;
+  const active = session;
+  session = null;
+  state = null;
+  active?.close();
+  cancelAnimationFrame(frame);
+  world?.dispose();
+  world = null;
+  worldSeed = undefined;
+  cameraRound = "";
+  worldFactory = null;
+  following = false;
+  spectatorTarget = "";
+  frame = 0;
+  previous = lastHud = 0;
+  $("#game").hidden = true;
+  $("#home").hidden = false;
+  document.body.classList.remove("playing", "observing");
+  hide();
+  clearInvitation();
+  weatherSound(0);
+  previousPhase = renderToken = "";
+  lastRevealed = "";
+  clearFieldDisplay();
+}
+function processState(next) {
+  if (!session || !next) return;
+  state = next;
+  const own = next.players.find((p) => p.id === session.id);
+  if (next.mapKind !== "field" || !own?.spectating || !spectator(next)) following = false;
+  const subject = cameraPlayer(next);
+  const map = currentMap(next);
+  const fractured = map.mapKind === "field" && Boolean(next.collapse);
+  const areaKey = map.id + "/" + map.seed;
+  const key = areaKey + "/" + fractured;
+  const token =
+    next.phase +
+    "-" +
+    next.round +
+    "-" +
+    next.seed +
+    "-" +
+    next.stage +
+    "-" +
+    next.mode +
+    "-" +
+    next.doubleHazards + "/" + (next.openingField || "") +
+    "-" +
+    next.hostId +
+    "-" +
+    next.players.map((p) => p.id).join(",") + "/" + key + "/" + subject?.id + "/" + following;
+  if (previousPhase !== next.phase) {
+    if (next.phase === "impact" || next.phase === "warning") cue(next.phase);
+    previousPhase = next.phase;
+  }
+  const countdown = $("#restart-countdown");
+  if (countdown && next.phase === "result" && Number.isFinite(next.nextCycleIn))
+    countdown.textContent =
+      "小队将在 " + Math.ceil(next.nextCycleIn) + " 秒后转移至新地图";
+  if (token === renderToken) return;
+  renderToken = token;
+  if (next.phase === "result") {
+    result();
+    return;
+  }
+  if (
+    currentDialog === "result" ||
+    currentDialog === "loading" ||
+    (currentDialog === "invite" && next.phase !== "lobby")
+  )
+    hide();
+  if (!world) return;
+  if (worldSeed !== key && worldFactory) {
+    if (currentDialog === "atlas") hide();
+    world.dispose();
+    world = worldFactory(canvas, {
+      quality,
+      seed: map.seed,
+      mapKind: map.mapKind,
+      flight: map.mapKind==="field" ? next.flight : null,
+      fractured,
+    });
+    worldSeed = key;
+    clearFieldDisplay();
+  }
+  const poseKey = areaKey + "/" + subject?.id;
+  if (cameraRound !== poseKey) {
+    const me = subject;
+    const goal = map.lookAt || map.LIGHTHOUSE || { x: 0, z: 0 };
+    if (me) input.view.yaw = Math.atan2(me.x - goal.x, me.z - goal.z);
+    input.view.pitch = -0.06;
+    if (me && map.mapKind === "safe" && next.mapKind === "field") {
+      Object.assign(input.view, offshoreDirection(map.seed, map.mapKind, me.x, me.z, me.y));
+    }
+    if (following && me) input.view.yaw = (me.yaw || 0) + Math.PI;
+    arrivalTime = performance.now();
+    guidedCamera = null;
+    cameraRound = poseKey;
+    input.reset();
+    if (!input.view.reducedMotion)
+      canvas.animate([{ opacity: 0.38 }, { opacity: 1 }], {
+        duration: 650,
+        easing: "ease-out",
+      });
+  }
+  if (map.mapKind === "field" && next.phase === "warning" && next.disaster && lastRevealed !== next.seed) {
+    lastRevealed = next.seed;
+    announceDisaster(next);
+  }
+  $("#cycle-track").hidden = map.mapKind === "safe";
+  $("#cycle-track").innerHTML = stageIcons(
+    next.history,
+    next.stage,
+    next.completed,
+  );
+  $("#map-caption").textContent = map.name;
+  $(".radar").setAttribute("aria-label", "展开" + map.name + "地图");
+  $("#map").setAttribute("aria-label", map.name + "小地图");
+  $("#interaction-hint").textContent = map.id === "cabin" ? "抓住／松开扶手" : "开关门";
+  $("#dock-panel").hidden = next.phase !== "lobby";
+  if (next.phase === "lobby") {
+    const host = session.id === next.hostId;
+    $("#mode-pick")
+      .querySelectorAll("button")
+      .forEach((b) => {
+        b.disabled = !host || next.publicMatch || (b.dataset.mode === "expedition" && next.players.length > 4);
+        b.setAttribute("aria-pressed", String(b.dataset.mode === next.mode));
+      });
+    $("#mode-pick").hidden = Boolean(next.publicMatch);
+    const extra = $("#double-hazards");
+    extra.parentElement.hidden = next.publicMatch || next.mode !== "classic";
+    extra.disabled = !host;
+    extra.checked = Boolean(next.doubleHazards);
+    const privateRoom = Boolean(session.code && !next.publicMatch);
+    $("#opening-field-label").hidden = !privateRoom;
+    openingPicker.disabled = !host;
+    openingPicker.value = next.openingField || "";
+    $("#dock-mode-description").hidden = privateRoom;
+    $("#dock-mode-description").textContent =
+      next.mode === "classic"
+        ? "每岛独立结算，生还后返回码头。"
+        : "连续穿越七岛，可以靠近队友救援。";
+
+    $("#dock-roster").textContent = !session.code
+      ? (session.bots ? "1 名玩家 · 3 名 BOT" : "单人演练")
+      : (host ? "房主" : "等待房主出发") +
+        " · 小队 " +
+        next.players.length +
+        "/" + (next.capacity || (next.mode === "classic" ? 12 : 4));
+    $("#dock-start").hidden = !host || Boolean(next.publicMatch);
+    $("#dock-invite").hidden = !session.code;
+    $("#dock-code").hidden = !session.code;
+    $("#dock-code").textContent = session.code
+      ? "房间码  " + session.code + "  ⧉"
+      : "";
+  }
+  $("#island-outcome").hidden = next.phase !== "intermission";
+  if (next.phase === "intermission" && next.lastOutcome)
+    showIslandOutcome(next);
+  $("#game").hidden = false;
+  $("#home").hidden = true;
+  document.body.classList.add("playing");
+  world.resize();
+  if (!frame) {
+    previous = performance.now();
+    frame = requestAnimationFrame(tick);
+  }
+}
+async function connect(mode, code = "", practice = null, practiceForm = "variant") {
+  if (read("sound", "on") === "on" && !sound) void toggleSound(true);
+  hide();
+  const ticket = ++connection;
+  show(
+    mode === "solo" ? "准备演练" : "正在连接房间",
+    "CONNECTING",
+    '<p>正在准备海岛场景…</p><div class="modal-actions"><button class="button secondary" data-action="leave">取消</button></div>',
+    "loading",
+    true,
+  );
+  let opened;
+  try {
+    const modulePromise = sceneModule();
+    const [active, module] = await Promise.all([
+      openSession({
+        mode,
+        code,
+        name: callSign,
+        practice,
+        practiceForm,
+        bots: mode==="solo" && read("bots","off")==="on",
+
+        onState: (next) => {
+          if (ticket === connection) processState(next);
+        },
+        onClose: (message) => {
+          if (ticket === connection) {
+            leave();
+            joinForm(code || opened?.code || "", message);
+          }
+        },
+      }).then((a) => {
+        opened = a;
+        if (ticket !== connection) a.close();
+        return a;
+      }),
+      modulePromise,
+    ]);
+    if (ticket !== connection) {
+      active.close();
+      return;
+    }
+    session = active;
+    state = active.state;
+    if (mode==="create" && practice) active.setOpeningField(practice);
+    input.view.selfId = active.id;
+    input.view.yaw = 0.22;
+    input.view.pitch = -0.08;
+    $("#game").hidden = false;
+    worldFactory = module.createWorld;
+    offshoreDirection = module.lookToOtherIsland;
+    const initial = currentMap(state);
+    const fractured = initial.mapKind === "field" && Boolean(state.collapse);
+    worldSeed = initial.id + "/" + initial.seed + "/" + fractured;
+    world = worldFactory(canvas, {
+      quality,
+      seed: initial.seed,
+      mapKind: initial.mapKind,
+      flight: initial.mapKind==="field" ? state.flight : null,
+      fractured,
+    });
+    $("#game").hidden = true;
+    frame = 0;
+    renderToken = previousPhase = "";
+
+    processState(active.state);
+    clearInvitation();
+  } catch (e) {
+    opened?.close();
+    if (ticket !== connection) return;
+    const reason = /webgl|context|renderer/i.test(e.message)
+      ? "设备未能启动 WebGL 2，请开启浏览器硬件加速，或换用支持 WebGL 2 的浏览器。"
+      : e.message;
+    leave();
+    if (mode === "join") joinForm(code, reason);
+    else
+      show(
+        "未能开始行动",
+        "CONNECTION STATUS",
+        "<p>" +
+          escapeText(reason) +
+          '</p><button class="button primary" data-action="dismiss">返回大厅</button>',
+        "error",
+      );
+  }
+}
+let currentThreat = null,
+  spectatorTarget = "";
+let lastRevealed = "",
+  activeDoor = null,
+  lastHp = null,
+  revealTimer = 0,
+  damageTimer = 0,
+  lastScanSound = null;
+function clearFieldDisplay() {
+  clearTimeout(revealTimer);
+  clearTimeout(damageTimer);
+  $("#arrival-panel").hidden =
+    $("#reveal-banner").hidden =
+    $("#damage-readout").hidden =
+      true;
+  $("#door-action").hidden = $("#dock-panel").hidden = true;
+  $("#damage-vignette").style.opacity = "0";
+  activeDoor = lastHp = lastScanSound = null;
+  $("#island-outcome").hidden = $("#spectate-panel").hidden = true;
+  currentThreat = null;
+  $("#threat-bearing").hidden = true;
+  $("#crew-signal").hidden = true;
+  $("#hazard-lens").style.opacity = "0";
+}
+function announceDisaster(scene) {
+  const s = scenarioById[scene.disaster];
+  if (!s) return;
+  $("#reveal-title").textContent =
+    [hazardTitle(scene.disaster, scene.hazard, scene.collapse), hazardTitle(scene.secondaryDisaster, scene.secondaryHazard)].filter(Boolean).join(" ＋ ");
+  $("#reveal-icon").innerHTML = icon(s.icon);
+  const banner = $("#reveal-banner");
+  banner.hidden = false;
+  if (!input.view.reducedMotion)
+    banner.animate(
+      [
+        { opacity: 0, translate: "0 8px" },
+        { opacity: 1, translate: "0 0" },
+      ],
+      { duration: 280 },
+    );
+  clearTimeout(revealTimer);
+  revealTimer = setTimeout(() => (banner.hidden = true), 3400);
+}
+function updateInteraction(map, me, local) {
+  const button = $("#door-action");
+  if (local.flight === CABIN_ID) {
+    activeDoor=null;
+    const held=me.holdPanel!=null;
+    button.hidden=!me.alive || (!held && cabinHandleAt(local.cabin,me)==null);
+    const label=held ? "松开扶手" : "抓住扶手";
+    button.querySelector("span").textContent=label;
+    button.setAttribute("aria-label",label);
+    button.dataset.shortLabel=label;
+    const glyph=button.querySelector("i");
+    if (glyph.dataset.icon!=="grip") {glyph.dataset.icon="grip";glyph.innerHTML=icon("grip");}
+    return;
+  }
+  const glyph=button.querySelector("i");
+  if (glyph.dataset.icon!=="enter") {glyph.dataset.icon="enter";glyph.innerHTML=icon("enter");}
+  const door = me.alive
+    ? map.nearestDoor(me.x, me.z, 2.7, local.destroyed)
+    : null;
+  activeDoor =
+    door && !local.destroyed?.[door.buildingId] && !local.destroyed?.[door.id]
+      ? door
+      : null;
+  button.hidden = !activeDoor;
+  if (activeDoor) {
+    const label =
+      (local.doors?.[door.id] ? "关门" : "开门") +
+      (door.label ? " · " + door.label : "");
+    button.querySelector("span").textContent = label;
+    button.setAttribute("aria-label", label);
+    button.dataset.shortLabel = local.doors?.[door.id] ? "关门" : "开门";
+  }
+}
+function interactDoor() {
+  if (!following && !modal.open && session && state?.flight === CABIN_ID && !$("#door-action").hidden) {
+    const player=cameraPlayer();
+    if(player?.space==="field" && player.alive) {
+      session.cabinHold(player.holdPanel==null);
+      return;
+    }
+  }
+  if (activeDoor && !following && !modal.open && session && state?.phase !== "result") {
+    const local = localScene(state, cameraPlayer());
+    session.door(activeDoor.id, !local.doors?.[activeDoor.id]);
+  }
+}
+window.addEventListener("keydown", (e) => {
+  if (e.code === "KeyE" && !e.repeat && !$("#door-action").hidden && !modal.open) {
+    e.preventDefault();
+    interactDoor();
+  }
+});
+function updateDamage(me) {
+  if (lastHp !== null && me.hp < lastHp - 0.08) {
+    const hurt = lastHp - me.hp;
+    $("#damage-vignette").style.opacity = String(
+      Math.min(0.76, 0.25 + hurt * 0.025),
+    );
+    $("#damage-readout").textContent =
+      me.hp < 1 ? "队员倒地" : "受伤　" + Math.ceil(me.hp) + " HP";
+    $("#damage-readout").hidden = false;
+    clearTimeout(damageTimer);
+    damageTimer = setTimeout(() => {
+      $("#damage-vignette").style.opacity = "0";
+      $("#damage-readout").hidden = true;
+    }, 780);
+  }
+  lastHp = me.hp;
+}
+function spectator(state, direction = 0) {
+  const survivors = state.players.filter((p) => p.alive && !p.spectating && p.space !== "safe");
+  if (!survivors.length) {
+    spectatorTarget = "";
+    return null;
+  }
+  const i = survivors.findIndex((p) => p.id === spectatorTarget);
+  const chosen =
+    survivors[
+      ((i < 0 ? 0 : i) + direction + survivors.length) % survivors.length
+    ];
+  spectatorTarget = chosen.id;
+  return chosen;
+}
+function showIslandOutcome(next) {
+  const report = next.lastOutcome;
+  $("#outcome-place").textContent =
+    report.sceneName +
+    " · " +
+    (report.challenge === FAULT_COLLAPSE ? "地块塌陷挑战" : scenarioById[report.disaster]?.title || "行动结束") +
+    (report.secondaryDisaster
+      ? " ＋ " + scenarioById[report.secondaryDisaster].title
+      : "");
+  const names = report.survivorNames || [],
+    mine = report.survivors.includes(session.id);
+  $("#outcome-title").textContent = mine
+    ? (isFlightChallenge(report.disaster) ? "飞行挑战生还" : "本岛生还")
+    : names.length
+      ? "小队已撤离"
+      : "本岛全员出局";
+  $("#outcome-members").textContent = names.length
+    ? "生还者　" + names.join("、")
+    : "全队将在下一座岛重新出发";
+  const outcomeKey = [session.id, next.safeSeed ?? next.seed, report.round].join("/");
+  if (mine && read("last-win", "") !== outcomeKey) {
+    save("last-win", outcomeKey);
+    save("career-wins", String((Number(read("career-wins", "0")) || 0) + 1));
+  }
+}
+function causeText(cause) {
+  return (
+    {
+      collapse: "地块塌陷",
+      debris: "碎片撞击",
+      fall: "高处坠落",
+      collision: "撞击",
+      tsunami: "海啸",
+      quake: "地震",
+      tornado: "龙卷风",
+      lightning: "雷击",
+      hail: "冰雹",
+      landslide: "滚石",
+      wildfire: "山火",
+      overboard:"跌出机翼",
+      "cabin-fall":"坠出客舱",
+    }[cause] || scenarioById[cause]?.title || "受伤"
+  );
+}
+let rosterSignature = "";
+function openRoster() {
+  if (!session || !state) return;
+  show("房间生还榜", "SURVIVORS", '<div class="crew-summary" id="crew-summary"></div><ol id="crew-roster"></ol><div class="crew-personal" id="crew-personal"></div>', "roster");
+  rosterSignature = "";
+  paintRoster();
+}
+function paintRoster() {
+  const players = [...state.players].sort((a, b) => (b.wins || 0) - (a.wins || 0) || a.slot - b.slot);
+  const summary = state.mapKind === "field"
+    ? players.filter((p) => p.alive && !p.spectating).length + " 人在岛上"
+    : players.length + " 人已集合";
+  const signature = summary + JSON.stringify(players.map((p) => [p.id, p.wins, p.space, p.spectating, p.alive]));
+  if (signature === rosterSignature) return;
+  rosterSignature = signature;
+  $("#crew-summary").textContent = summary + "　/　房间 " + players.length + " 人";
+  $("#crew-roster").innerHTML = players.map((p) => {
+    const tag =
+      p.spectating || p.space === "safe" || state.mapKind === "safe"
+        ? "安全岛"
+        : p.alive
+          ? "灾害岛"
+          : p.lost
+            ? "已出局"
+            : "待救援";
+    return '<li><span>' + escapeText(p.name) + (p.id === session.id ? ' <em>你</em>' : '') + '</span><small>' + tag + '</small><b>' + (p.wins || 0) + ' 次生还</b></li>';
+  }).join("");
+  $("#crew-personal").textContent = "本机累计生还　" + read("career-wins", "0") + " 次";
+}
+function openSignals() {
+  if (!session?.code || following) return;
+  show("队伍呼叫", "RADIO", '<div class="signal-choices">' + Object.entries(SIGNALS).map(([kind, label]) =>
+    '<button class="button secondary" data-action="send-signal" data-kind="' + kind + '">' + icon(kind === "danger" ? "crosshair" : "flag") + label + '</button>'
+  ).join("") + '</div>', "signals");
+}
+let activeSignal = null;
+function updateSignal(local, me) {
+  activeSignal = local.signals.at(-1);
+  $("#crew-signal").hidden = !activeSignal;
+  if (!activeSignal) return;
+  const who = local.players.find((p) => p.id === activeSignal.id);
+  const distance = Math.round(Math.hypot(me.x-activeSignal.x, me.z-activeSignal.z));
+  $("#crew-signal span").textContent = (who?.id === session.id ? "你" : who?.name || "队友") +
+    " · " + SIGNALS[activeSignal.kind] + (distance > 2 ? "　" + distance + " m" : "");
+}
+function updateHUD() {
+  const own = state?.players.find((p) => p.id === session?.id);
+  if (!own) return;
+  const waiting = own.spectating && state.mapKind === "field";
+  const watching = waiting && following;
+  const me = cameraPlayer();
+  const local = localScene(state, me);
+  const fromTower = local.mapKind === "safe" && state.mapKind === "field";
+  $("#spectate-panel").hidden = !waiting;
+  document.body.classList.toggle("observing", watching);
+  if (waiting) {
+    $("#observer-label").textContent = watching ? "跟随观战" : "安全岛";
+    $("#spectate-call").textContent = watching ? me.name : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
+    $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination;
+    for (const action of ["spectate-prev","spectate-next"]) {
+      document.querySelector('[data-action="' + action + '"]').hidden = !watching;
+    }
+    $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
+    $('[data-action="spectate-toggle"]').textContent = watching ? "返回安全岛" : state.flight === CABIN_ID ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
+    $('[data-action="spectate-toggle"]').disabled = !state.players.some((p) => !p.spectating && p.alive);
+  }
+  const map = currentMap(),
+    scenario = scenarioById[state.disaster];
+  const plan = local.collapse ? visibleGround(map, local) : null;
+  const timeToFall = plan ? failureAt(plan, me.x, me.z) - local.collapse.t : Infinity;
+  const time = Math.max(0, Math.ceil(state.remaining || 0));
+  const phase = state.phase,
+    unknown = phase === "unknown",
+    ready = phase === "ready",
+    dock = phase === "lobby";
+  const stopover = phase === "intermission";
+  if (stopover) $("#outcome-next").textContent = "下次出发　" + time + " s";
+  const labels = {
+    unknown: "观察",
+    warning: "预警",
+    impact: "冲击",
+    recovery: "撤离",
+    result: "结算",
+  };
+  $("#hud-phase").textContent =
+    fromTower ? "安全岛观景台　/　等待登岛" : dock || ready || stopover
+      ? "群岛救援队　/　集合点"
+      : "第 " +
+        state.stage +
+        " / 7 站　" +
+        (labels[phase] || "") +
+        "　" +
+        Math.floor(time / 60) +
+        ":" +
+        String(time % 60).padStart(2, "0");
+  const titles = [hazardTitle(state.disaster, state.hazard, state.collapse), hazardTitle(state.secondaryDisaster, state.secondaryHazard)].filter(Boolean).join(" ＋ ");
+  $("#hud-name").textContent =
+    fromTower ? (state.flight ? titles : unknown ? "对岸灾情待确认" : (titles || "对岸灾情")) : dock || ready || stopover
+      ? "安全岛"
+      : unknown
+        ? "灾情待确认"
+        : titles || "行动结束";
+  const arrival = $("#arrival-panel");
+  arrival.hidden = fromTower || !(ready || unknown);
+  if (!arrival.hidden) {
+    $("#arrival-label").textContent = ready
+      ? "小队即将传送"
+      : "已登陆 · " + map.name;
+    $("#arrival-title").textContent = ready ? "准备离港" : "距灾情揭晓";
+    $("#arrival-count").textContent = String(time).padStart(2, "0");
+    arrival.querySelector(".arrival-track i").style.transform =
+      "scaleX(" +
+      Math.max(0, Math.min(1, state.remaining / (unknown ? 15 : 4))) +
+      ")";
+    if (unknown && time <= 3 && time > 0 && time !== lastScanSound) cue("scan");
+    lastScanSound = time;
+  }
+  let objective = "",
+    distance = "",
+    detail = "",
+    urgent = false,
+    objectiveIcon = "flag";
+  if (fromTower) {
+    objective = state.flight === CABIN_ID ? "高空客舱 · 等待下场" : state.flight ? "飞行甲板 · 等待下场" : "对岸 · " + getMap(state.seed,"field").name;
+    detail = (state.flight === CABIN_ID ? "舱内 " : state.flight ? "甲板上 " : "岛上 ") + state.players.filter((p) => p.space === "field" && p.alive).length + " 人　·　本阶段剩余 " + time + " 秒";
+  } else if (stopover) {
+    objective = "安全岛 · 等待下一次传送";
+    detail = "个人累计生还 " + (own.wins || 0) + " 次";
+  } else if (dock) {
+    if (state.publicMatch) {
+      const left = Math.ceil(state.departureIn ?? 9);
+      $("#dock-mode-description").textContent =
+        "公开小队 · " + left + " 秒后自动出发";
+    }
+    objective = "可自由探索安全岛";
+    detail = "靠近房门可以进入室内";
+  } else if (ready) {
+    objective = "全队即将前往第一座岛";
+  } else if (unknown) {
+    objective = "观察附近的道路，留意撤离方向";
+  } else if (phase === "recovery") {
+    objective = "撤离窗口已开启";
+    detail = "等待小队前往下一岛";
+  } else if (local.flight === CABIN_ID && local.cabin && (phase==="impact" || phase==="warning")) {
+    const cabin=local.cabin;
+    const section=cabinPanelAt(me.x,me.z);
+    const warning=cabin.warnings.find(w=>w.id===section);
+    const left=CABIN_PANELS.length-cabin.breaks.length;
+    const held=me.holdPanel!=null;
+    objectiveIcon="cabin";
+    detail="舱板 " + left + "/" + CABIN_PANELS.length + (held ? "　已抓稳" : "　双手自由");
+    if (warning) {
+      objective=held ? "松开扶手，脚下舱段即将脱落" : "脚下正开裂，快移到相邻完整舱段";
+      distance=Math.max(0,warning.fall-cabin.t).toFixed(1)+" s";
+      urgent=true;
+    } else if (left===1) {
+      objective=held ? "保持抓握，等颠簸过去" : "留在最后一段，靠近黄色扶手抓稳";
+    } else if (phase==="warning") {
+      objective="穿过客舱时留意地板橙灯，黄色扶手可以抓稳";
+    } else {
+      objective=cabin.warnings.length ? "橙灯舱段正在断裂，留出转移通道" : "迎着颠簸稳住，留意滚动行李";
+    }
+  } else if (local.flight && scenario && (phase==="impact" || phase==="warning")) {
+    const deck = flightFrame(local.flight,local.seed,phase==="impact"?local.elapsed:-1);
+    objective=deck.cue || scenario.action;
+    detail=phase==="warning" ? "甲板启动倒计时　"+time+" s" : scenario.action;
+    if(detail===objective) detail="";
+    if (phase==="impact" && me.hitAt!=null && local.elapsed-me.hitAt<.7) {
+      objective="被击飞！空中转向，寻找机翼落点"; urgent=true;
+    }
+    objectiveIcon=scenario.icon;
+  } else if (scenario && (phase === "impact" || phase === "warning")) {
+    const primary = hazardAdvice(local.disaster, local.hazard, me, map, local, timeToFall);
+    const secondary = local.secondaryDisaster && hazardAdvice(local.secondaryDisaster, local.secondaryHazard, me, map, local);
+    const showSecondary = secondary?.urgent && !primary.urgent;
+    const advice = showSecondary ? secondary : primary;
+    objective = advice.text;
+    distance = advice.countdown;
+    urgent = advice.urgent;
+    objectiveIcon = showSecondary ? scenarioById[local.secondaryDisaster].icon : scenario.icon;
+    detail = [primary.reading, secondary?.reading].filter(Boolean).join("　/　");
+  }
+  const marker = $("#objective-icon");
+  if (marker.dataset.icon !== objectiveIcon) {
+    marker.dataset.icon = objectiveIcon;
+    marker.innerHTML = icon(objectiveIcon);
+  }
+  $(".objective").classList.toggle("urgent", urgent);
+  $("#objective-text").textContent = objective;
+  $(".objective").hidden = !objective;
+  $("#objective-distance").textContent = distance;
+  $("#telemetry").textContent = detail;
+  $("#telemetry").hidden = !detail;
+  if (watching) {
+    activeDoor = null;
+    $("#door-action").hidden = true;
+    lastHp = null;
+  } else {
+    updateInteraction(map, me, local);
+    updateDamage(me);
+  }
+  currentThreat = !fromTower && me.alive ? nearbyThreat(state, me) : null;
+  if (!fromTower && !currentThreat && me.alive && state.secondaryDisaster)
+    currentThreat = nearbyThreat(
+      {
+        ...state,
+        disaster: state.secondaryDisaster,
+        hazard: state.secondaryHazard,
+      },
+      me,
+    );
+  const threat = $("#threat-bearing");
+  threat.hidden = !currentThreat;
+  if (currentThreat) {
+    threat.querySelector("span").textContent =
+      currentThreat.label +
+      " · " +
+      relativeBearing(me, currentThreat, input.view.yaw) +
+      (Number.isFinite(currentThreat.distance)
+        ? " " + currentThreat.distance + " m"
+        : "");
+    threat.setAttribute("aria-label", "转向" + currentThreat.label);
+  }
+  const deg =
+    ((Math.round((-input.view.yaw * 180) / Math.PI) % 360) + 360) % 360;
+  $("#compass-degrees").textContent = String(deg).padStart(3, "0") + "°";
+  $("#compass-cardinal").textContent = [
+    "N",
+    "NE",
+    "E",
+    "SE",
+    "S",
+    "SW",
+    "W",
+    "NW",
+  ][Math.round(deg / 45) % 8];
+  $("#player-call").textContent = watching ? "观战 · " + me.name : me.name;
+  $("#hp-number").textContent = Math.round(me.hp);
+  $("#hp-bar").style.width = me.hp + "%";
+  const nearby = local.players.find(
+    (p) =>
+      p.id !== me.id &&
+      !p.alive &&
+      !p.lost &&
+      Math.hypot(p.x - me.x, p.z - me.z) < 3,
+  );
+  $("#down-msg").hidden = state.mode === "classic" || (me.alive && !nearby);
+  $("#down-msg").textContent = me.lost
+    ? "已出局 · 等待下一岛"
+    : me.revive
+      ? "队友救援中 " + Math.round(me.revive * 100) + "%"
+      : "已倒地 · 等待队友靠近救援";
+  if (me.alive && nearby)
+    $("#down-msg").textContent =
+      "留在 " +
+      nearby.name +
+      " 身边救援 " +
+      Math.round(nearby.revive * 100) +
+      "%";
+  $("#crew-count").textContent = state.players.length;
+  $("#signal-open").hidden = !session.code || watching || !own.alive;
+  $("#squad-list").textContent =
+    state.players.length > 1
+      ? (state.mapKind === "field" ? "岛上 " : "集合 ") +
+        state.players.filter((p) => p.alive && !p.spectating).length +
+        "/" +
+        state.players.length +
+        "　" +
+        (session.rtt || 0) +
+        " ms"
+      : "";
+  updateSignal(local, me);
+  if (currentDialog === "roster") paintRoster();
+  drawMap(local, me.id, input.view.yaw);
+  if (currentDialog === "atlas" && drawAtlas) {
+    drawAtlas(local, me.id, input.view.yaw);
+    updateMapLegend(local, watching);
+  }
+  if(local.flight === CABIN_ID) cabinSound(local,me,input.view.yaw,!watching && !input.view.reducedMotion);
+  if(local.flight) deckSound(local,me,!watching && !input.view.reducedMotion);
+  weatherSound(local.flight===CABIN_ID && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t).ax)/12 + local.cabin.breaks.length*.045) : local.flight==="flight-gust" && phase==="impact" ? (flightFrame(local.flight,local.seed,local.elapsed).wind?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
+  coastalSound(local, me, map, input.view.yaw, $("#hazard-lens"), !input.view.reducedMotion);
+  if (plan)
+    groundSound(
+      local,
+      me,
+      plan,
+      input.view.yaw,
+      !following && !input.view.reducedMotion,
+    );
+  if (!fromTower) structuralSound(state, me, input.view.yaw, !following && !input.view.reducedMotion);
+  if (!fromTower) impactSound(state, me, map, input.view.yaw);
+  if (!fromTower && state.secondaryDisaster)
+    impactSound(
+      {
+        ...state,
+        disaster: state.secondaryDisaster,
+        hazard: state.secondaryHazard,
+      },
+      me,
+      map,
+      input.view.yaw,
+    );
+}
+function tick(now) {
+  if (!world || !session) return;
+  const dt = Math.min(0.07, Math.max(0, (now - previous) / 1000));
+  previous = now;
+  session.input(input.input());
+  const own = state.players.find((p) => p.id === session.id);
+  const watching = following && own?.spectating && state.mapKind === "field";
+  const target = watching && spectator(state);
+  if (own && !watching && !own.spectating && !modal.open && !input.view.reducedMotion &&
+      state.mapKind === "field" && state.phase === "warning" && guidedRound !== state.seed &&
+      input.view.lastInputAt < arrivalTime && Math.hypot(own.vx || 0,own.vz || 0)<.5) {
+    const h=state.hazard;
+    const point=nearbyThreat(state,own) || (state.disaster === "quake" ? h.quake : state.disaster === "landslide" ? h.slide : null);
+    if (point && Number.isFinite(point.x + point.z)) {
+      guidedRound=state.seed;
+      guidedCamera={yaw:Math.atan2(own.x-point.x,own.z-point.z),until:now+1300,start:now};
+    }
+  }
+  if (guidedCamera) {
+    if (now>guidedCamera.until || input.view.lastInputAt>=guidedCamera.start || modal.open || following) guidedCamera=null;
+    else {
+      const angle = guidedCamera.yaw-input.view.yaw;
+      input.view.yaw += Math.atan2(Math.sin(angle),Math.cos(angle))*(1-Math.exp(-3.8*dt));
+    }
+  }
+  world.update(
+    dt,
+    state,
+    target
+      ? { ...input.view, selfId: target.id, firstPerson: false }
+      : input.view,
+  );
+  if (now - lastHud > 100) {
+    updateHUD();
+    lastHud = now;
+  }
+  frame = requestAnimationFrame(tick);
+}
+function updateMapLegend(scene, watching) {
+  const legend = $(".map-legend");
+  if (!legend) return;
+  const entries = mapHazardKeys(scene);
+  const key = [watching,scene.flight || scene.mapKind, ...entries.map(([, label]) => label)].join("/");
+  if (legend.dataset.scene === key) return;
+  legend.dataset.scene = key;
+  const keys = entries.map(([color, label]) =>
+    '<span class="hazard-map-key" style="--swatch:' + color + '">' + label + '</span>');
+  legend.innerHTML = '<span>▲ ' + (watching ? '跟随队员' : '自己') + '</span><span>● 队友</span>' + (scene.flight === CABIN_ID ? "<span>橙色斜纹 · 将脱落</span><span>暗蓝 · 缺口</span><span>蓝箭头 · 颠簸推力</span>" : scene.flight ? "<span>橙色 · 机关预警</span>" : "<span>▧ 建筑</span>") + keys.join("");
+}
+function atlas() {
+  if (!session || !world || state.phase === "result") return;
+  if (currentDialog === "atlas") {
+    hide();
+    return;
+  }
+  if (modal.open) return;
+  const map = currentMap();
+  show(
+    escapeText(map.name),
+    "FIELD MAP",
+    '<canvas id="island-atlas" width="480" height="480" aria-label="' + escapeText(map.name) + '实时地图"></canvas><div class="map-legend"></div>',
+    "atlas",
+  );
+  drawAtlas = radar($("#island-atlas"));
+  const subject = cameraPlayer();
+  const local = localScene(state, subject);
+  drawAtlas(local, subject.id, input.view.yaw);
+  updateMapLegend(local, subject.id !== session.id);
+}
+function gameMenu() {
+  if (!session || !world || document.querySelector("#game").hidden) return;
+  if (modal.open) {
+    closeModal();
+    return;
+  }
+  const player = cameraPlayer();
+  const local = localScene(state, player);
+  const tips = local.mapKind === "field" && ["warning", "impact"].includes(local.phase)
+    ? [hazardTip(local.disaster, local.hazard, false, local.collapse), hazardTip(local.secondaryDisaster, local.secondaryHazard, true)].filter(Boolean)
+    : [];
+  show(
+    "游戏菜单",
+    "FIELD MENU",
+    (session.code
+      ? "<p>房间码　<strong>" + escapeText(session.code) + "</strong></p>"
+      : "") +
+      "<p>" + (tips.length ? tips.join("</p><p>") : local.mapKind === "safe"
+        ? "安全岛可以自由活动。" : "先观察周围的入口、高地和空地。") +
+      '</p><div class="modal-actions"><button class="button primary" data-action="dismiss">继续行动</button><button class="button secondary" data-action="touch-layout">自定义触控布局</button><button class="button secondary" data-action="settings">设置</button><button class="button secondary" data-action="leave">返回大厅</button></div>',
+    "menu",
+  );
+}
+document.addEventListener("keydown", (e) => {
+  if (
+    e.code === "KeyM" &&
+    !e.repeat &&
+    session &&
+    (!modal.open || currentDialog === "atlas")
+  ) {
+    e.preventDefault();
+    atlas();
+    return;
+  }
+  if (e.key === "Escape" && !modal.open && session) {
+    e.preventDefault();
+    gameMenu();
+  }
+});
+document.addEventListener("click", (e) => {
+  const card = e.target.closest("[data-scenario]");
+  if (card) {
+    showDisasterEntry(card.dataset.scenario);
+    return;
+  }
+  const action = e.target.closest("[data-action]")?.dataset.action;
+  if (!action) return;
+  switch (action) {
+    case "replay":
+    case "flood-replay":
+    case "city-replay":
+    case "quake-replay": {
+      const replays = [
+        {action:"replay", clip:"rockfall-escape", title:"山体滑坡 · 两种走法"},
+        {action:"flood-replay", clip:"storm-field", title:"山火蔓延与海啸进街"},
+        {action:"city-replay", clip:"city-storms", title:"卫星龙卷与双沟岩崩"},
+        {action:"quake-replay", clip:"last-tile", title:"地块塌陷挑战"},
+      ];
+      const {clip, title} = replays.find(replay => replay.action === action);
+      const muted = !sound && read("sound", "off") !== "on";
+      const links = replays.filter(replay => replay.action !== action).map(replay =>
+        `<button class="solo-link" data-action="${replay.action}">观看${replay.title}</button>`
+      ).join("");
+      show(
+        title, "实机破坏回放",
+        `<video class="field-replay" controls playsinline ${muted ? "muted" : ""}
+          src="/media/${clip}.mp4?v=9" poster="/media/${clip}.webp?v=9" aria-label="${title}实机回放"></video>${links}`,
+        "replay",
+      );
+      // Start within the tap handler so mobile browsers can grant media playback.
+      body.querySelector("video").play().catch(() => {});
+      break;
+    }
+    case "playlists": showPlaylists(); break;
+    case "select-mission": showPlaylists(e.target.closest("[data-id]").dataset.id); break;
+    case "launch-mission":
+      connect("solo","",selectedGame===FAULT_COLLAPSE?"quake":selectedGame,selectedGame===FAULT_COLLAPSE?"collapse":"standard");
+      break;
+    case "host-mission":
+      connect("create","",isFlightChallenge(selectedGame)||selectedGame===FAULT_COLLAPSE?selectedGame:"standard:"+selectedGame);
+      break;
+    case "collapse-guide":
+      showCollapseEntry();
+      break;
+    case "retry-practice": {
+      if (session?.code || !state?.players.find(p => p.id === session.id)?.elimination) break;
+      const practice = session.practice || state.flight || state.disaster;
+      const practiceForm = session.practiceForm || (state.collapse ? "collapse" : state.hazard?.variant ? "variant" : "standard");
+      leave();
+      connect("solo", "", practice, practiceForm);
+      break;
+    }
+    case "practice": {
+      const button = e.target.closest("[data-field]");
+      connect("solo", "", button.dataset.field, button.dataset.form);
+      break;
+    }
+    case "match":
+    case "create":
+    case "solo":
+      connect(action);
+      break;
+    case "join":
+      joinForm();
+      break;
+    case "sound":
+      toggleSound();
+      break;
+    case "touch-layout":
+      editTouchLayout();
+      break;
+    case "settings":
+      settings();
+      break;
+    case "guide":
+      guide();
+      break;
+    case "profile":
+      profile();
+      break;
+    case "home":
+      hide();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      break;
+    case "copy-code":
+      if (session) clipboard(session.code, "房间码已复制");
+      break;
+    case "share":
+      if (session) showInvite();
+      break;
+    case "back-room":
+      lobby();
+      break;
+    case "copy-invite":
+      if (session) clipboard(inviteUrl(), "邀请链接已复制");
+      break;
+    case "choose-mode":
+      session?.setMode(e.target.closest("[data-mode]").dataset.mode);
+      break;
+    case "spectate-prev":
+    case "spectate-next":
+      if (state && following) { spectator(state, action === "spectate-next" ? 1 : -1); processState(state); }
+      break;
+    case "spectate-toggle":
+      if (state && state.players.find(p => p.id === session?.id)?.spectating) {
+        following = !following && Boolean(spectator(state));
+        processState(state);
+        updateHUD();
+      }
+      break;
+    case "look-offshore": {
+      guidedCamera = null;
+      const me = cameraPlayer();
+      if (me && offshoreDirection) Object.assign(input.view, offshoreDirection(state.safeSeed, "safe", me.x, me.z, me.y));
+      break;
+    }
+    case "roster": openRoster(); break;
+    case "signals": openSignals(); break;
+    case "send-signal":
+      session?.signal(e.target.closest("[data-kind]").dataset.kind);
+      hide();
+      break;
+    case "face-signal": {
+      guidedCamera = null;
+      const me = cameraPlayer();
+      if (me && activeSignal) {
+        input.view.yaw = Math.atan2(me.x-activeSignal.x, me.z-activeSignal.z);
+        input.view.pitch = -0.04;
+      }
+      break;
+    }
+    case "start":
+      session?.start();
+      break;
+    case "face-threat": {
+      guidedCamera = null;
+      const own = state?.players.find((p) => p.id === session?.id),
+        me = following && own?.spectating ? spectator(state) : own;
+      if (me && currentThreat) {
+        input.view.yaw = Math.atan2(
+          me.x - currentThreat.x,
+          me.z - currentThreat.z,
+        );
+        input.view.pitch = 0;
+      }
+      break;
+    }
+    case "door":
+      interactDoor();
+      break;
+    case "atlas":
+      atlas();
+      break;
+    case "game-menu":
+      gameMenu();
+      break;
+    case "leave":
+      leave();
+      break;
+    case "dismiss":
+      hide();
+      break;
+  }
+});
+let inputOrientation = innerWidth > innerHeight;
+window.addEventListener("resize", () => {
+  applyTouchLayout(touchLayout);
+  const landscape = innerWidth > innerHeight;
+  if (inputOrientation !== landscape) input.reset();
+  inputOrientation = landscape;
+  world?.resize();
+});
+window.addEventListener("pagehide", () => {
+  if (session) leave();
+});
+const invited = new URLSearchParams(location.search).get("room");
+if (invited) joinForm(invited.toUpperCase().slice(0, 6));
+
+else {
+  const practice = new URLSearchParams(location.search).get("practice");
+  if (isFlightChallenge(practice)) showPlaylists(practice);
+  else if (practice === FAULT_COLLAPSE) showCollapseEntry();
+  else if (Object.hasOwn(practiceFields, practice)) showDisasterEntry(practice, new URLSearchParams(location.search).get("form"));
+}

@@ -1,0 +1,354 @@
+import { emitSignal, liveSignals } from "./crew-signals.js";
+import {
+  operateDoor, toggleCabinHold,
+  setMode,
+  setOpeningField,
+  setDoubleHazards,
+  STEP,
+  newGame,
+  addPlayer,
+  removePlayer,
+  startRound,
+  stepGame,
+} from "./sim.js";
+
+const CODE_SYMBOLS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const ROOM_PATH = /^\/api\/rooms\/([A-HJ-NP-Z2-9]{6})\/socket$/;
+export const roomCode = () =>
+  Array.from(
+    crypto.getRandomValues(new Uint8Array(6)),
+    (n) => CODE_SYMBOLS[n % 32],
+  ).join("");
+export const roomSecret = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+
+export function normalizeInput(previous, data) {
+  const axis = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0);
+  return {
+    x: axis(data.x),
+    z: axis(data.z),
+    jump: !!previous?.jump || data.jump === true,
+    sprint: data.sprint === true,
+  };
+}
+
+function roundedCargo(cargo) {
+  return cargo.map((body) =>
+    Object.fromEntries(
+      Object.entries(body).map(([k, v]) => [
+        k,
+        typeof v === "number" ? Math.round(v * 100) / 100 : v,
+      ]),
+    ),
+  );
+}
+
+function encodeState(state, replacements) {
+  return JSON.stringify(
+    { type: "state", state: { ...state, ...replacements } },
+    (_, value) =>
+      typeof value === "number" ? Math.round(value * 1000) / 1000 : value,
+  );
+}
+
+export class Room {
+  constructor(code, ownerKey, onEmpty) {
+    this.game = newGame(code);
+    this.ownerKey = ownerKey;
+    this.onEmpty = onEmpty;
+    this.peers = new Map();
+    this.inputs = new Map();
+    this.timer = null;
+    this.lastCargoAt = -Infinity;
+    this.lastCargoSignature = "";
+    this.lastCargoRound = -1;
+    this.lastDebrisAt = -Infinity;
+    this.lastDebrisCount = -1;
+    this.sentPanelShapes = new Set();
+    this.lastLobbyPayload = "";
+    this.lastDoors = "";
+    this.lastDestroyed = "";
+    this.lastHomeDoors = "";
+    this.lastHomeCargo = "";
+    this.lastHomeAt = -Infinity;
+    this.lastGroundNoticeCount = 0;
+    this.lastRubbleCount = 0;
+    this.lastStrain = "";
+    this.lastFractureId = -1;
+  }
+
+  attach(socket) {
+    let id = "";
+    let detached = false;
+    let rateStart = 0,
+      messages = 0;
+    const send = (data) => {
+      if (socket.readyState !== 1) return;
+      try {
+        socket.send(data);
+      } catch {
+        detach();
+      }
+    };
+    const fail = (message) => {
+      send(JSON.stringify({ type: "error", message }));
+      try {
+        socket.close(1008, "Room unavailable");
+      } catch {
+        /* already closing */
+      }
+    };
+    const handshakeTimeout = setTimeout(() => {
+      if (!id) fail("加入超时，请重新连接");
+    }, 10000);
+    const detach = () => {
+      if (detached) return;
+      detached = true;
+      clearTimeout(handshakeTimeout);
+      if (!id) return;
+      this.peers.delete(id);
+      this.inputs.delete(id);
+      removePlayer(this.game, id);
+      if (this.peers.size === 0) {
+        this.stop();
+        this.onEmpty();
+      } else {
+        this.broadcast();
+      }
+    };
+    socket.addEventListener("close", detach);
+    socket.addEventListener("error", detach);
+    socket.addEventListener("message", (event) => {
+      if (
+        detached ||
+        typeof event.data !== "string" ||
+        event.data.length > 1024
+      )
+        return;
+      const now = Date.now();
+      if (now - rateStart >= 1000) {
+        messages = 0;
+        rateStart = now;
+      }
+      if (++messages > 90) return;
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!data || typeof data !== "object") return;
+      if (!id) {
+        if (data.type !== "hello") return;
+        if (!this.game.hostId && data.ownerKey !== this.ownerKey) {
+          fail("房主尚未加入，请稍后重试");
+          return;
+        }
+        const playerId = roomSecret().slice(0, 16);
+        try {
+          addPlayer(this.game, playerId, data.name);
+        } catch (error) {
+          fail(error.message);
+          return;
+        }
+        id = playerId;
+        clearTimeout(handshakeTimeout);
+        this.peers.set(id, send);
+        send(
+          JSON.stringify({
+            type: "welcome",
+            id,
+            state: { ...this.game, signals: liveSignals(this.game) },
+          }),
+        );
+        this.broadcast();
+        this.run();
+        return;
+      }
+      if (data.type === "input") {
+        this.inputs.set(id, {
+          ...normalizeInput(this.inputs.get(id), data),
+          at: now,
+        });
+      } else if (
+        data.type === "doubleHazards" &&
+        setDoubleHazards(this.game, id, data.enabled)
+      ) {
+        this.broadcast();
+      } else if (
+        data.type === "signal" &&
+        emitSignal(this.game, id, data.kind)
+      ) {
+        this.broadcast();
+      } else if (data.type === "cabinHold" && typeof data.held === "boolean" && toggleCabinHold(this.game,id,data.held)) {
+        this.broadcast();
+      } else if (data.type === "openingField" && setOpeningField(this.game, id, data.kind)) {
+        this.broadcast();
+      } else if (data.type === "mode" && setMode(this.game, id, data.mode)) {
+        this.broadcast();
+      } else if (data.type === "start" && startRound(this.game, id)) {
+        this.inputs.clear();
+        this.broadcast();
+        this.run();
+      } else if (
+        data.type === "door" &&
+        operateDoor(this.game, id, data.id, data.open)
+      ) {
+        this.broadcast();
+      } else if (data.type === "ping" && Number.isFinite(data.time)) {
+        send(JSON.stringify({ type: "pong", time: data.time }));
+      }
+    });
+  }
+
+  broadcast() {
+    const now = Date.now();
+    const newMap = this.game.seed !== this.lastCargoRound;
+    if (newMap) this.sentPanelShapes.clear();
+    let cargo;
+    if (
+      this.game.seed !== this.lastCargoRound ||
+      now - this.lastCargoAt >= 125
+    ) {
+      // Stationary freight costs no repeated bytes. Dynamic transforms travel at up to 8 Hz.
+      const rounded = roundedCargo(this.game.cargo);
+      const signature = JSON.stringify(rounded);
+      if (
+        this.game.seed !== this.lastCargoRound ||
+        signature !== this.lastCargoSignature
+      )
+        cargo = rounded;
+      this.lastCargoSignature = signature;
+      this.lastCargoAt = now;
+      this.lastCargoRound = this.game.seed;
+    }
+    const changed = {
+      groundNotices: undefined,
+      safeWorld: undefined,
+      rubble: undefined,
+      strain: undefined,
+      fractures: undefined,
+      signals: liveSignals(this.game),
+      cargo,
+      doors: undefined,
+      destroyed: undefined,
+      debris: undefined,
+    };
+    const notices = this.game.groundNotices;
+    if (newMap) changed.groundNotices = notices;
+    else if (notices.length > this.lastGroundNoticeCount) {
+      changed.groundFrom = this.lastGroundNoticeCount;
+      changed.groundAdds = notices.slice(this.lastGroundNoticeCount);
+    }
+    this.lastGroundNoticeCount = notices.length;
+    if (this.game.mapKind === "field") {
+      const home = this.game.safeWorld,
+        doors = JSON.stringify(home.doors);
+      if (
+        newMap ||
+        doors !== this.lastHomeDoors ||
+        now - this.lastHomeAt >= 125
+      ) {
+        const cargo = roundedCargo(home.cargo);
+        const signature = JSON.stringify(cargo);
+        if (
+          newMap ||
+          doors !== this.lastHomeDoors ||
+          signature !== this.lastHomeCargo
+        )
+          changed.safeWorld = { ...home, cargo };
+        this.lastHomeDoors = doors;
+        this.lastHomeCargo = signature;
+        this.lastHomeAt = now;
+      }
+    }
+    if (newMap || this.lastRubbleArray !== this.game.rubble)
+      changed.rubble = this.game.rubble;
+    else if (this.game.rubble.length > this.lastRubbleCount)
+      changed.rubbleAdded = this.game.rubble.slice(this.lastRubbleCount);
+    this.lastRubbleCount = this.game.rubble.length;
+    this.lastRubbleArray = this.game.rubble;
+    const strain = JSON.stringify(this.game.strain);
+    const fractures = this.game.fractures;
+    if (newMap) {
+      changed.fractures = fractures;
+      this.lastFractureId = -1;
+    } else if (fractures.length && fractures.at(-1).id > this.lastFractureId) {
+      changed.fractureAdds = fractures.filter(
+        (e) => e.id > this.lastFractureId,
+      );
+    }
+    if (fractures.length) this.lastFractureId = fractures.at(-1).id;
+    if (newMap || strain !== this.lastStrain) changed.strain = this.game.strain;
+    this.lastStrain = strain;
+    const doors = JSON.stringify(this.game.doors),
+      destroyed = JSON.stringify(this.game.destroyed);
+    if (newMap || doors !== this.lastDoors) changed.doors = this.game.doors;
+    if (newMap || destroyed !== this.lastDestroyed)
+      changed.destroyed = this.game.destroyed;
+    this.lastDoors = doors;
+    this.lastDestroyed = destroyed;
+    if (
+      newMap ||
+      this.game.debris.length !== this.lastDebrisCount ||
+      (this.game.debris.length && now - this.lastDebrisAt >= 112)
+    ) {
+      changed.debris = this.game.debris.map((b) => {
+        const { id, kind, x, y, z, vx, vy, vz, radius } = b;
+        const transform = { id, kind, x, y, z, vx, vy, vz, radius };
+        if (kind === "panel") {
+          const { partId, role, material, width, height, depth, rx, ry, rz } =
+            b;
+          Object.assign(transform, { rx, ry, rz });
+          if (!this.sentPanelShapes.has(id)) {
+            Object.assign(transform, {
+              partId,
+              brokenAt: b.brokenAt,
+              role,
+              material,
+              width,
+              height,
+              depth,
+            });
+            this.sentPanelShapes.add(id);
+          }
+        }
+        return transform;
+      });
+      this.lastDebrisAt = now;
+      this.lastDebrisCount = this.game.debris.length;
+    }
+    const payload = encodeState(this.game, changed);
+    if (this.game.phase === "lobby" && this.lastLobbyPayload === payload)
+      return;
+    this.lastLobbyPayload = this.game.phase === "lobby" ? payload : "";
+    for (const send of this.peers.values()) send(payload);
+  }
+
+  run() {
+    if (this.timer !== null) return;
+    let previous = Date.now(),
+      accumulator = 0;
+    this.timer = setInterval(() => {
+      const now = Date.now();
+      accumulator += Math.max(0, Math.min(0.25, (now - previous) / 1000));
+      previous = now;
+      for (const [id, input] of this.inputs)
+        if (now - input.at > 750) this.inputs.delete(id);
+      while (accumulator >= STEP) {
+        stepGame(this.game, this.inputs);
+        accumulator -= STEP;
+      }
+      this.broadcast();
+      if (this.game.phase === "result" && this.game.nextCycleIn == null)
+        this.stop();
+    }, 67);
+  }
+
+  stop() {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
