@@ -540,7 +540,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
         state=homeState;
       }else distant={...homeState,players:allPlayers.filter(p=>belongs(p,"safe"))};
     }
-    offshore.update(distant?.flight ? null : distant,time,low);
+    offshore.update(distant,time,low);
     fault?.update(state);
     const gone = (x, z) =>
       state.collapse && failureAt(fault?.plan, x, z) <= state.collapse.t;

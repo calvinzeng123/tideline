@@ -2312,3 +2312,58 @@ dialog.editing-touch.placing-touch {
 .shop-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .swatch { display: block; height: 54px; border: 1px solid #00000055; }
 .item-icon { font-size: 26px; line-height: 1; color: #ffe28a; }
+
+/* Compact spectator bar: one slim strip along the bottom, the field stays visible. */
+#spectate-panel {
+  bottom: max(8px, env(safe-area-inset-bottom));
+  top: auto;
+  max-width: min(64vw, 760px);
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #0d1716b8;
+  backdrop-filter: blur(3px);
+  font-size: 12px;
+}
+#spectate-panel button {
+  white-space: nowrap;
+  font-size: 12px;
+  min-height: 28px;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  writing-mode: horizontal-tb;
+}
+#spectate-panel .observer-label { display: grid; gap: 0; padding: 0 4px; white-space: nowrap; }
+#spectate-panel .observer-label small { font-size: 10px; }
+#spectate-panel .observer-label strong { font-size: 11px; }
+#watch-list {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 4px;
+  margin: 0;
+  max-width: min(38vw, 420px);
+}
+#watch-list::-webkit-scrollbar { display: none; }
+#watch-list button {
+  flex: none;
+  min-width: 74px;
+  gap: 1px;
+  padding: 2px 6px;
+  background: #13201ecc;
+}
+#watch-list b { font-size: 11px; white-space: nowrap; }
+#watch-list small { font-size: 10px; white-space: nowrap; }
+.watch-hp { height: 3px; }
+@media (pointer: coarse) {
+  #spectate-panel { bottom: max(6px, env(safe-area-inset-bottom)); max-width: 56vw; }
+  #watch-list { max-width: 26vw; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  #spectate-panel { bottom: 23%; max-width: 92vw; }
+  #watch-list { max-width: 50vw; }
+}
+/* While the spectator bar is up, the key hints step aside. */
+.hud:has(#spectate-panel:not([hidden])) .hud-controls { display: none; }

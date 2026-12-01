@@ -12,6 +12,8 @@ import { drawVenue } from "./venue-buildings.js";
 import { drawHero } from "./region-hero.js";
 import { drawIndustrialLandmark } from "./region-landmarks.js";
 import { billows } from "./coastal-weather.js";
+import { FLIGHT_SECTIONS, FLIGHT_DECK_Y } from "./flight.js";
+import { CABIN_LENGTH, CABIN_WIDTH, SUBWAY_ID, isCabinRide } from "./cabin.js";
 
 const TAU=Math.PI*2;
 const SAND=new T.Color(0xbaa687);
@@ -146,8 +148,9 @@ function figures(root){
         object.position.set(p.x+dx,p.y+dy,p.z+dz);object.scale.set(w,h,d);object.rotation.y=p.yaw||0;
         object.updateMatrix();mesh.setMatrixAt(n,object.matrix);mesh.setColorAt(n++,color.setHex(hex));
       }
-      object.position.set(p.x,p.y+4.15+.16*Math.sin(t*2+i),p.z);
-      object.scale.set(1.02,1.43,1.02);object.updateMatrix();pins.setMatrixAt(i++,object.matrix);
+      // Large bobbing markers so each player reads from the outpost tower across the water.
+      object.position.set(p.x,p.y+5.2+.3*Math.sin(t*2+i),p.z);
+      object.scale.set(1.9,2.6,1.9);object.updateMatrix();pins.setMatrixAt(i++,object.matrix);
     }
     mesh.count=n;mesh.visible=n>0;pins.count=i;pins.visible=i>0;mesh.instanceMatrix.needsUpdate=pins.instanceMatrix.needsUpdate=true;
     if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
@@ -267,6 +270,40 @@ function offshoreWeather(root,map,loader){
   },dispose(){puffs.dispose();for(const m of [wave,bolts,rubble]){root.remove(m);m.geometry.dispose();m.material.dispose();}rubble.dispose();}};
 }
 
+// Plane and train rounds have no island: from the outpost you see the aircraft circling
+// offshore, or the subway train racing along a sea viaduct, with every player on it.
+function airArena(root,state){
+  const group=new T.Group();root.add(group);
+  const mats=[];
+  const mat=(color,extra={})=>{const m=new T.MeshLambertMaterial({color,...extra});mats.push(m);return m;};
+  const subway=state.flight===SUBWAY_ID, cabin=isCabinRide(state.flight);
+  if(subway){
+    const deck=new T.Mesh(new T.BoxGeometry(9,1.2,320),mat(0x8b9196));deck.position.y=10.2;group.add(deck);
+    for(let z=-150;z<=150;z+=25){const pier=new T.Mesh(new T.BoxGeometry(2.2,10,2.2),mat(0x7a8086));pier.position.set(0,5,z);group.add(pier);}
+    const car=new T.Mesh(new T.BoxGeometry(CABIN_WIDTH+.4,3.6,CABIN_LENGTH+1),mat(0xd9dee3,{transparent:true,opacity:.55}));car.position.y=12+1.7;group.add(car);
+    const stripe=new T.Mesh(new T.BoxGeometry(CABIN_WIDTH+.5,.5,CABIN_LENGTH+1.1),mat(0x2f6fd6));stripe.position.y=12+.9;group.add(stripe);
+    for(const z of [-CABIN_LENGTH-1.5,CABIN_LENGTH+1.5]){const c=new T.Mesh(new T.BoxGeometry(CABIN_WIDTH+.4,3.6,CABIN_LENGTH),mat(0xc7ced4));c.position.set(0,13.7,z);group.add(c);}
+  }else{
+    // The deck silhouette is exactly the flight deck the players stand on.
+    for(const poly of FLIGHT_SECTIONS){
+      const shape=new T.Shape(poly.map(([x,z])=>new T.Vector2(x,-z)));
+      const geo=new T.ExtrudeGeometry(shape,{depth:1.1,bevelEnabled:false});
+      const wing=new T.Mesh(geo,mat(0xeef1f3,cabin?{transparent:true,opacity:.6}:{}));
+      wing.rotation.x=-Math.PI/2;wing.position.y=FLIGHT_DECK_Y-1.1;group.add(wing);
+    }
+    const body=new T.Mesh(new T.CylinderGeometry(4.1,3.4,44,18),mat(0xdfe5e9,cabin?{transparent:true,opacity:.45}:{}));
+    body.rotation.x=Math.PI/2;body.position.y=FLIGHT_DECK_Y-2.6;group.add(body);
+    const fin=new T.Mesh(new T.BoxGeometry(.6,8,6),mat(0xe0662e));fin.position.set(0,FLIGHT_DECK_Y+3,19);group.add(fin);
+  }
+  const figs=figures(group);
+  return {group,subway,update(s,t){
+    // Circle slowly offshore (the train holds its viaduct and sways).
+    if(subway){group.position.set(0,0,0);group.rotation.set(0,0,Math.sin(t*1.7)*.01);}
+    else{group.position.set(0,30+Math.sin(t*.4)*2,0);group.rotation.set(Math.sin(t*.3)*.03,0,Math.sin(t*.25)*.06);}
+    figs.update((s.players||[]).filter(p=>p.alive!==false||p.downAt!=null),t);
+  },dispose(){figs.dispose();root.remove(group);group.traverse(o=>o.geometry?.dispose());mats.forEach(m=>m.dispose());}};
+}
+
 export function createOffshoreWorld(scene,localMap,loader){
   const root=new T.Group();root.name="Connected offshore island";scene.add(root);
   let key = "",
@@ -278,7 +315,9 @@ export function createOffshoreWorld(scene,localMap,loader){
     fault,
     lastUpdate = -1,
     lastDamage = -1;
+  let arena=null;
   function clear(){
+    arena?.dispose();arena=null;
     coast?.dispose();
     actors?.dispose();
     weather?.dispose();
@@ -289,7 +328,12 @@ export function createOffshoreWorld(scene,localMap,loader){
   }
   return {update(s,t,low){
     root.visible=!!s;if(!s)return;
-    const id=s.mapKind+"/"+s.seed;
+    const id=s.mapKind+"/"+s.seed+"/"+(s.flight||"");
+    if(s.flight){
+      if(id!==key){clear();key=id;const center=otherCenter(localMap);root.position.set(center.x,0,center.z);root.scale.setScalar(center.scale);root.rotation.y=seaward(localMap);arena=airArena(root,s);}
+      arena.update(s,t);
+      return;
+    }
     if(id!==key){
       clear();
       key = id;

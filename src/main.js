@@ -974,7 +974,7 @@ function renderWatchList(snapshot, current) {
     ? rows.map(([id, name, hp, status, y]) =>
         '<button data-action="watch" data-id="' + escapeText(id) + '" aria-pressed="' + (!overview && current?.id === id) + '"><b>' +
         escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("") +
-      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>全景俯瞰</b><small>一屏看到所有人</small></button>'
+      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>全景</b><small>看所有人</small></button>'
     : "<small>场上已经没有人了</small>";
 }
 function spectator(state, direction = 0) {
@@ -1118,7 +1118,7 @@ function updateHUD() {
       document.querySelector('[data-action="' + action + '"]').hidden = !watching;
     }
     $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
-    $('[data-action="spectate-toggle"]').textContent = watching ? "返回安全岛" : isCabinRide(state.flight) ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
+    $('[data-action="spectate-toggle"]').textContent = watching ? "回安全岛" : isCabinRide(state.flight) ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
     $('[data-action="spectate-toggle"]').disabled = !state.players.some((p) => !p.spectating && p.alive);
     renderWatchList(state, watching ? me : null);
   }
