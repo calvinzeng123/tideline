@@ -49,7 +49,8 @@ function rainSystem(scene){
   const line=new T.LineSegments(g,m);line.frustumCulled=false;scene.add(line);
   const seeds=Array.from({length:capacity},(_,i)=>[hash(i)*40,hash(i+83)*17,hash(i+736)*40,hash(i+133)*.45+.82]);
   return {update(t,amount,camera,map,low,state){
-    const n=Math.round(capacity*amount*(low?.44:1));line.visible=n>1;if(!line.visible)return;let drawn=0;
+    // Pressured storms exceed full strength; the particle pool caps what is drawn.
+    const n=Math.min(capacity,Math.round(capacity*amount*(low?.44:1)));line.visible=n>1;if(!line.visible)return;let drawn=0;
     for(let i=0;i<n;i++){
       const [sx,sy,sz,scale]=seeds[i],x=camera.position.x+((sx+t*3.4)%40)-20,
         z=camera.position.z+sz-20,y=camera.position.y+T.MathUtils.euclideanModulo(sy-t*16*scale,17)-8.5;
