@@ -78,13 +78,15 @@ function subwayPose(seed,t) {
 export function cabinBreachLoad(c,x,y,z) {
   let ax=0,az=0;
   if(y<CABIN_Y-.3 || y>CABIN_CEILING+.3) return {ax,az};
+  const reach=c.hard ? 8 : 6, lasting=c.hard ? 2.6 : 1.1;
   for (const e of c.breaks) {
     const t=c.t-e.at;
-    if(t<0 || t>1.1) continue;
+    if(t<0 || t>lasting) continue;
     const q=CABIN_PANELS[e.id],dx=q.x-x,dz=q.z-z,d=Math.hypot(dx,dz);
-    if(d>6)continue;
+    if(d>reach)continue;
     // Air initially escapes through the torn skin, then the pressure difference drops.
-    const pressure=(e.at===c.breaks[0].at ? 8.8 : 4.2)*Math.exp(-3.2*t)*(1-d/6);
+    // A cycle ride keeps pulling longer and harder towards every fresh hole.
+    const pressure=(e.at===c.breaks[0].at ? 8.8 : 4.2)*(c.hard ? 1.6 : 1)*Math.exp(-(c.hard ? 1.25 : 3.2)*t)*(1-d/reach);
     ax+=pressure*(dx/Math.max(.7,d)*.75+(q.col?1:-1)*.25);
     az+=pressure*dz/Math.max(.7,d)*.75;
   }
@@ -144,13 +146,15 @@ export function newCabin(duration, secret, hunting = false, kind = "plane") {
   const events=[]; let cursor=0;
   groups.forEach((count,i)=>{
     const fall=first+(last-first)*i/(groups.length-1);
-    for(let j=0;j<count;j++) events.push({id:hunting ? null : order[cursor++],at:fall-lead,fall});
+    // Cycle rides: the warning shrinks from 2.6 s on the first wave to 1.5 s on the last.
+    const warn=hunting ? 2.6-1.1*i/(groups.length-1) : lead;
+    for(let j=0;j<count;j++) events.push({id:hunting ? null : order[cursor++],at:fall-warn,fall});
   });
   hunts.set(events, { choose });
   function item(id,kind,x,y,z,locked=false) {
     return {id,kind,x,y,z,vx:0,vy:0,vz:0,yaw:id*.79,rz:0,spin:0,locked};
   }
-  const cabin={kind,t:-8,warnings:[],breaks:[],loose:[
+  const cabin={kind,t:-8,warnings:[],breaks:[],...(hunting ? {hard:true,gain:1} : {}),loose:[
     item(0,"cart",0,CABIN_Y+.525,-6.8),
     item(1,"case",2.32,CABIN_Y+2.42,4.8,true),
     item(2,"case",-2.32,CABIN_Y+2.42,-4.8,true),
@@ -173,6 +177,13 @@ export function updateCabin(game,dt) {
   }
   c.warnings=plan.filter(e=>e.at<=c.t && c.t+1e-7<e.fall);
   const pose=cabinPose(game.seed,c.t,c.kind);
+  if(c.hard){
+    // Rougher with pressure: up to twice the turbulence or braking, and a steady rain of luggage.
+    const pressure=Number.isFinite(game.pressure) ? game.pressure : 0;
+    c.gain=Math.round((1+1.05*pressure)*100)/100;
+    pose.ax*=c.gain; pose.az*=c.gain; pose.ay*=c.gain;
+    throwLuggage(c,game.elapsed,pressure);
+  }
   for(const body of c.loose) stepLoose(c,body,pose,dt);
   c.loose=c.loose.filter(b=>b.y>CABIN_Y-18);
   return pose;
@@ -253,6 +264,20 @@ function stepLoose(c,b,pose,dt) {
   }
   b.yaw+=b.spin*dt;b.spin*=Math.exp(-dt*(floorContact?1.1:.17));
   b.rz=floorContact ? b.rz*Math.exp(-8*dt) : b.rz+b.spin*.42*dt;
+}
+// Overhead bins spill a case (sometimes a trolley) into the aisle on a shrinking interval.
+const spills=new WeakMap();
+function throwLuggage(c,elapsed,pressure){
+  const state=spills.get(c) ?? {next:2.5,serial:100};
+  spills.set(c,state);
+  if(elapsed<state.next || c.loose.length>=12) return;
+  state.next=elapsed+(4.2-2.8*pressure);
+  const intactBays=CABIN_PANELS.filter(p=>intact(c,p.id));
+  if(!intactBays.length) return;
+  const bay=intactBays[(state.serial*7)%intactBays.length], side=bay.col?1:-1, cart=state.serial%4===0;
+  const shape=CABIN_LOOSE_SHAPES[cart ? "cart" : "case"];
+  c.loose.push({id:++state.serial,kind:cart ? "cart" : "case",x:side*(cart ? .6 : 2.3),y:CABIN_Y+(cart ? shape.h/2+.02 : 2.42),z:bay.z,
+    vx:-side*(cart ? 3.4 : 2.6),vy:cart ? 0 : .6,vz:(state.serial%2 ? 1 : -1)*(1.2+2*pressure),yaw:state.serial*.71,rz:0,spin:side*2.4,locked:false});
 }
 export function cabinBodyContact(c,p) {
   for(const b of c.loose) {

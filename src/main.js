@@ -1206,7 +1206,9 @@ function updateHUD() {
     const left=CABIN_PANELS.length-cabin.breaks.length;
     const held=me.holdPanel!=null;
     objectiveIcon="cabin";
-    detail="舱板 " + left + "/" + CABIN_PANELS.length + (held ? "　已抓稳" : "　双手自由");
+    // Cycle rides: a grip lasts 2.5 s, then the hand slips for a moment.
+    const gripLeft = local.cabin?.hard && held ? Math.max(0, 2.5 - (me.gripTime || 0)) : null;
+    detail="舱板 " + left + "/" + CABIN_PANELS.length + (held ? (gripLeft != null ? "　抓稳 " + gripLeft.toFixed(1) + " s" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : "　双手自由"));
     if (warning) {
       objective=held ? "松开扶手，脚下舱段即将脱落" : "脚下正开裂，快移到相邻完整舱段";
       distance=Math.max(0,warning.fall-cabin.t).toFixed(1)+" s";

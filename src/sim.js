@@ -354,6 +354,8 @@ export function startFieldPractice(game, id, kind, form = "variant") {
 
 function respawn(p, map) {
   delete p.downAt;
+  delete p.gripTime;
+  delete p.gripRest;
   delete p.holdPanel; delete p.driftX; delete p.driftZ; delete p.lastHit; delete p.hitAt; delete p.hitUntil;
   const { wins, rescues, skin, item, itemUsed } = p;
   Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues, skin, item, itemUsed });
@@ -529,8 +531,9 @@ export function toggleCabinHold(game,id,desired) {
     return true;
   }
   const panel=cabinHandleAt(game.cabin,p);
-  if(panel==null || p.holdPanel===panel) return false;
+  if(panel==null || p.holdPanel===panel || (p.gripRest || 0) > 0) return false;
   p.holdPanel=panel;
+  p.gripTime=0;
   return true;
 }
 
@@ -685,6 +688,15 @@ function movePlayer(
   z /= length;
   if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)) ||
       game.cabin.breaks.some(e=>e.id===p.holdPanel))) delete p.holdPanel;
+  // In a cycle ride a grip tires: 2.5 s on the rail, then the hand slips for 1.2 s.
+  if (game.cabin?.hard) {
+    p.gripRest = Math.max(0, (p.gripRest || 0) - dt);
+    if (p.holdPanel != null && (p.gripTime = (p.gripTime || 0) + dt) >= GRIP_SECONDS) {
+      delete p.holdPanel;
+      p.gripTime = 0;
+      p.gripRest = GRIP_REST_SECONDS;
+    }
+  }
   const gripAnchor = p.holdPanel!=null && game.cabin ? cabinHandlePoint(p.holdPanel) : null;
   const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game);
   // The gait the player asks for. Views pace footsteps by it, so a push alone never walks.
@@ -1009,6 +1021,8 @@ const STORM_FIELDS = ["harbor", "farm", "freight", "research", "forest", "downto
 const STORM_ONSET = 0.55;
 const DECIDED_HOLD_SECONDS = 2.5;
 export const KNOCKDOWN_SECONDS = 2.2;
+export const GRIP_SECONDS = 2.5;
+export const GRIP_REST_SECONDS = 1.2;
 function addPressureStorm(game) {
   if (game.secondaryDisaster || game.flight || game.groundPlan || !DISASTERS.includes(game.disaster)) return;
   if (game.pressure < STORM_ONSET || !STORM_FIELDS.includes(game.map.id)) return;

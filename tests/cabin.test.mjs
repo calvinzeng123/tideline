@@ -222,3 +222,61 @@ test("the subway car rides with hard surges along the car rather than an aircraf
   assert.ok(maxSurge > 3.5, "surge " + maxSurge);
   assert.ok(maxRoll < planeRoll * 0.6);
 });
+
+async function hardRide(card = "flight-cabin", players = ["a"]) {
+  const { newGame, addPlayer, startRound, stepGame, stackCycleDeck, STEP } = await import("../src/sim.js");
+  const g = newGame("", 71, "classic");
+  for (const id of players) addPlayer(g, id, id);
+  stackCycleDeck(g, [card]);
+  startRound(g, players[0]);
+  for (let i = 0; i < 100000 && g.phase !== "impact"; i++) {
+    if (g.remaining > STEP * 2) g.elapsed = Math.max(g.elapsed, g.duration - STEP * 2);
+    stepGame(g, new Map());
+  }
+  return { g, stepGame, STEP };
+}
+
+test("cycle rides warn later, shake harder and keep throwing luggage", async () => {
+  const { g, stepGame, STEP } = await hardRide("subway-car");
+  assert.equal(g.cabin.hard, true);
+  const leads = new Map();
+  let early = 0, late = 0, maxLoose = 0;
+  const { CABIN_PANELS } = await import("../src/cabin.js");
+  for (let i = 0; i < g.duration / STEP && g.phase === "impact" && g.cabin; i++) {
+    // Keep the rider on a bay that is neither gone nor warned, so the whole ride plays out.
+    const safe = CABIN_PANELS.find((q) => !g.cabin.breaks.some((b) => b.id === q.id) && !g.cabin.warnings.some((w) => w.id === q.id));
+    for (const p of g.players) Object.assign(p, { hp: 1e6, grace: 99, alive: true, x: safe.x, z: safe.z, y: 12, vx: 0, vz: 0, vy: 0 });
+    stepGame(g, new Map());
+    if (!g.cabin) break;
+    for (const w of g.cabin.warnings) if (!leads.has(w.id)) leads.set(w.id, w.fall - w.at);
+    maxLoose = Math.max(maxLoose, g.cabin.loose.length);
+    if (g.elapsed < 6) early = Math.max(early, Math.abs(g.cabin.gain || 1));
+    if (g.remaining < 8) late = Math.max(late, Math.abs(g.cabin.gain || 1));
+  }
+  const all = [...leads.values()];
+  assert.ok(all[0] > 2.4 && all.at(-1) < 1.7, "leads " + all.map((v) => v.toFixed(2)));
+  assert.ok(late > early * 1.6, `gain ${early} -> ${late}`);
+  assert.ok(maxLoose >= 7, "luggage " + maxLoose);
+});
+
+test("a rail cannot be held forever in a cycle ride", async () => {
+  const { toggleCabinHold } = await import("../src/sim.js");
+  const { cabinHandlePoint } = await import("../src/cabin.js");
+  const { g, stepGame, STEP } = await hardRide();
+  const p = g.players[0];
+  // Stand by a bay rail that the first waves will not take (nobody else is aboard, so the
+  // hunt goes for this bay first — keep re-placing the player on an intact one).
+  const grab = () => {
+    const id = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].find((k) => !g.cabin.breaks.some((b) => b.id === k) && !g.cabin.warnings.some((w) => w.id === k));
+    const h = cabinHandlePoint(id);
+    Object.assign(p, { x: h.x - Math.sign(h.x) * 0.45, z: h.z, y: 12, vx: 0, vz: 0, hp: 1e6, grace: 99 });
+    return toggleCabinHold(g, "a", true);
+  };
+  assert.ok(grab());
+  let held = 0;
+  for (let i = 0; i < 4 / STEP && p.holdPanel != null; i++) { stepGame(g, new Map()); held += STEP; }
+  assert.ok(held > 2.3 && held < 2.7, "released after " + held.toFixed(2));
+  assert.equal(grab(), false, "cannot regrab at once");
+  for (let i = 0; i < 1.3 / STEP; i++) stepGame(g, new Map());
+  assert.ok(grab(), "can grab again after the cooldown");
+});
