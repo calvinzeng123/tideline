@@ -1,4 +1,4 @@
-import { machineTime, pressureLabel } from "./pressure.js";
+import { flightTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
 import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
 import { itemById } from "./items.js";
@@ -1221,7 +1221,7 @@ function updateHUD() {
       objective=cabin.warnings.length ? "橙灯舱段正在断裂，留出转移通道" : "迎着颠簸稳住，留意滚动行李";
     }
   } else if (local.flight && scenario && (phase==="impact" || phase==="warning")) {
-    const deck = flightFrame(local.flight,local.seed,phase==="impact"?machineTime(local,local.elapsed):-1);
+    const deck = flightFrame(local.flight,local.seed,phase==="impact"?flightTime(local,local.elapsed):-1);
     objective=deck.cue || scenario.action;
     detail=phase==="warning" ? "甲板启动倒计时　"+time+" s" : scenario.action;
     if(detail===objective) detail="";
@@ -1350,7 +1350,7 @@ function updateHUD() {
   }
   if(isCabinRide(local.flight)) cabinSound(local,me,input.view.yaw,!watching && !input.view.reducedMotion);
   if(local.flight) deckSound(local,me,!watching && !input.view.reducedMotion);
-  weatherSound(isCabinRide(local.flight) && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t,local.cabin.kind).ax)/12 + local.cabin.breaks.length*.045) : local.flight==="flight-gust" && phase==="impact" ? (flightFrame(local.flight,local.seed,machineTime(local,local.elapsed)).wind?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
+  weatherSound(isCabinRide(local.flight) && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t,local.cabin.kind).ax)/12 + local.cabin.breaks.length*.045) : local.flight==="flight-gust" && phase==="impact" ? (flightFrame(local.flight,local.seed,flightTime(local,local.elapsed)).wind?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
   coastalSound(local, me, map, input.view.yaw, $("#hazard-lens"), !input.view.reducedMotion);
   if (plan)
     groundSound(

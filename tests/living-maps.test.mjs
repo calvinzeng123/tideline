@@ -77,7 +77,9 @@ test("flooded low ground drowns a non-tsunami responder", () => {
   let knockout = null;
   for (let i = 0; i < 13 / STEP && p.space === "field"; i++) {
     Object.assign(p, { x: spot.x, z: spot.z });
-    g.sinkholes = []; // Only the flood is under test here.
+    // Only the flood is under test here: no sinkholes, no floating wreckage.
+    g.sinkholes = [];
+    g.debris = [];
     stepGame(g, new Map());
     knockout = p.elimination ?? knockout;
   }

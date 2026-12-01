@@ -239,3 +239,19 @@ test("random visits turn each region's landform; spawns stay walkable and landma
   }
   assert.ok(facing.size >= 3, "high ground faces " + [...facing]);
 });
+
+import { flightTime, flightRate } from "../src/pressure.js";
+test("wing machinery keeps speeding up through the final ten seconds", () => {
+  const state = { cycle: true, phase: "impact", duration: 42, stage: 1 };
+  let last = flightTime(state, 0), lastRate = 0;
+  for (let t = 0.5; t <= 42; t += 0.5) {
+    const now = flightTime(state, t), rate = (now - last) / 0.5;
+    assert.ok(rate >= lastRate - 1e-6, "never slows at " + t);
+    last = now;
+    lastRate = rate;
+  }
+  assert.ok(Math.abs(flightRate(state, 32) - 1.8) < 0.02, "1.8x as the final stretch begins");
+  assert.ok(flightRate(state, 37) > 2.2);
+  assert.ok(flightRate(state, 42) > 3.1, "over 3x at the bell");
+  assert.equal(flightTime({ ...state, cycle: false }, 20), 20);
+});

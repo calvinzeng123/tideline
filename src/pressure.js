@@ -73,3 +73,18 @@ export function timeAtPressure(target, duration, round) {
   if (target >= 1) return Math.max(0, duration - FINAL_SECONDS);
   return ((target - base) / (1 - base)) ** (1 / CURVE) * Math.max(0.001, duration - FINAL_SECONDS);
 }
+
+// Wing machinery does not level off: after reaching 1.8x as the final ten seconds begin,
+// it keeps accelerating to about 3.2x when the round ends.
+const SURGE = 1.4, SURGE_CURVE = 1.3;
+export function flightRate(state, elapsed) {
+  if (!state?.cycle || state.phase !== "impact") return 1;
+  const into = Math.max(0, elapsed - (state.duration - FINAL_SECONDS));
+  return tempo(pressureAt(elapsed, state.duration, state.stage)) + SURGE * (Math.min(into, FINAL_SECONDS) / FINAL_SECONDS) ** SURGE_CURVE;
+}
+export function flightTime(state, elapsed) {
+  const base = machineTime(state, elapsed);
+  if (!state?.cycle || state.phase !== "impact" || !(elapsed >= 0)) return base;
+  const into = Math.min(FINAL_SECONDS, Math.max(0, elapsed - (state.duration - FINAL_SECONDS)));
+  return base + (SURGE * FINAL_SECONDS * (into / FINAL_SECONDS) ** (SURGE_CURVE + 1)) / (SURGE_CURVE + 1);
+}

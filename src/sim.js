@@ -19,7 +19,7 @@ import { planCampaign, assignCompanions } from "./campaign.js";
 import { collidePlayer, stepDebris } from "./debris.js";
 import { obstaclePresent, stepDamage, stepFoundations } from "./structures.js";
 import { makeCargo, stepCargo, contactCargo } from "./salvage.js";
-import { cycleWarning, machineTime, pressureAt, roundBase, tempo, warpedTime, FINAL_SECONDS } from "./pressure.js";
+import { cycleWarning, flightRate, flightTime, machineTime, pressureAt, roundBase, tempo, warpedTime, FINAL_SECONDS } from "./pressure.js";
 import { drawCycleStage, newCycleDeck } from "./cycle-deck.js";
 import { SUITABLE_THEMES } from "./campaign.js";
 import { stepMapPressure } from "./map-pressure.js";
@@ -999,9 +999,9 @@ function cycleDecided(game) {
 // Machines keep their choreography but run on a faster clock, hit harder, and the
 // last ten seconds add a crosswind across the whole deck.
 function pressuredFlightFrame(game) {
-  const frame = flightFrame(game.flight, game.seed, machineTime(game, game.elapsed));
+  const frame = flightFrame(game.flight, game.seed, flightTime(game, game.elapsed));
   if (!game.cycle) return frame;
-  const rate = tempo(game.pressure);
+  const rate = flightRate(game, game.elapsed);
   for (const b of frame.bodies) {
     b.vx *= rate;
     b.vy *= rate;

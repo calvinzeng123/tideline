@@ -240,7 +240,8 @@ test("cycle rides warn later, shake harder and keep throwing luggage", async () 
   const { g, stepGame, STEP } = await hardRide("subway-car");
   assert.equal(g.cabin.hard, true);
   const leads = new Map();
-  let early = 0, late = 0, maxLoose = 0;
+  let early = 0, late = 0;
+  const thrown = new Set();
   const { CABIN_PANELS } = await import("../src/cabin.js");
   for (let i = 0; i < g.duration / STEP && g.phase === "impact" && g.cabin; i++) {
     // Keep the rider on a bay that is neither gone nor warned, so the whole ride plays out.
@@ -249,14 +250,15 @@ test("cycle rides warn later, shake harder and keep throwing luggage", async () 
     stepGame(g, new Map());
     if (!g.cabin) break;
     for (const w of g.cabin.warnings) if (!leads.has(w.id)) leads.set(w.id, w.fall - w.at);
-    maxLoose = Math.max(maxLoose, g.cabin.loose.length);
+    for (const o of g.cabin.loose) thrown.add(o.id);
     if (g.elapsed < 6) early = Math.max(early, Math.abs(g.cabin.gain || 1));
     if (g.remaining < 8) late = Math.max(late, Math.abs(g.cabin.gain || 1));
   }
   const all = [...leads.values()];
   assert.ok(all[0] > 2.4 && all.at(-1) < 1.7, "leads " + all.map((v) => v.toFixed(2)));
   assert.ok(late > early * 1.6, `gain ${early} -> ${late}`);
-  assert.ok(maxLoose >= 7, "luggage " + maxLoose);
+  // Three items start aboard; the bins keep adding more through the ride.
+  assert.ok(thrown.size >= 12, "luggage " + thrown.size);
 });
 
 test("a rail cannot be held forever in a cycle ride", async () => {
