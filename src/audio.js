@@ -422,3 +422,28 @@ export function groundSound(state, me, plan, yaw, haptics) {
   );
   if (snap) resonance(delay + 0.03, 82, 30, 0.65, 0.25 * gain, side);
 }
+
+// Short synthesized sounds for item effects: a two-tone horn, a firework crackle, a pop.
+export function itemSound(kind) {
+  if (!context || !enabled) return;
+  const t = context.currentTime;
+  const tone = (freq, start, length, type = "square", level = 0.08) => {
+    const o = context.createOscillator(), g = context.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t + start);
+    g.gain.setValueAtTime(0.0001, t + start);
+    g.gain.exponentialRampToValueAtTime(level, t + start + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + start + length);
+    o.connect(g);
+    g.connect(context.destination);
+    o.start(t + start);
+    o.stop(t + start + length + 0.02);
+  };
+  if (kind === "horn") {
+    tone(392, 0, 0.32);
+    tone(523, 0.3, 0.42);
+  } else if (kind === "firework") {
+    tone(180, 0, 0.5, "sine", 0.05);
+    for (let i = 0; i < 6; i++) tone(900 + i * 140, 0.55 + i * 0.05, 0.12, "triangle", 0.03);
+  } else tone(kind === "slip" ? 260 : 640, 0, 0.16, "sine", 0.06);
+}

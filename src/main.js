@@ -1,6 +1,7 @@
 import { machineTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
 import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
+import { itemById } from "./items.js";
 import { CABIN_ID, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
@@ -719,6 +720,14 @@ function processState(next) {
   $(".radar").setAttribute("aria-label", "展开" + map.name + "地图");
   $("#map").setAttribute("aria-label", map.name + "小地图");
   $("#interaction-hint").textContent = map.id === "cabin" ? "抓住／松开扶手" : "开关门";
+  const carried = next.players.find((p) => p.id === session.id);
+  const usable = carried?.item && !carried.itemUsed && carried.space === "field" && (next.phase === "impact" || next.phase === "warning");
+  const itemDef = carried?.item ? itemById[carried.item] : null;
+  $("#use-item").hidden = !usable;
+  $("#use-item span").textContent = itemDef?.icon || "";
+  $("#use-item").setAttribute("aria-label", "使用道具：" + (itemDef?.name || ""));
+  $("#item-hint").hidden = !usable;
+  $("#item-hint > span").textContent = itemDef ? "使用" + itemDef.name : "";
   $("#dock-panel").hidden = next.phase !== "lobby";
   if (next.phase === "lobby") {
     const host = session.id === next.hostId;

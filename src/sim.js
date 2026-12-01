@@ -23,6 +23,8 @@ import { cycleWarning, machineTime, pressureAt, roundBase, tempo, warpedTime, FI
 import { drawCycleStage, newCycleDeck } from "./cycle-deck.js";
 import { SUITABLE_THEMES } from "./campaign.js";
 import { stepMapPressure } from "./map-pressure.js";
+import { damageFactor, floats, glides, gravityFactor, jumpFactor, resetItems, softLanding, speedFactor, stepItems, useItem, validItem } from "./items.js";
+import { validSkin } from "./skins.js";
 
 export { DISASTERS, waterHeightAt };
 export const READY_SECONDS = 4;
@@ -175,6 +177,12 @@ function spawnPlayer(map, id, name, slot) {
     jumpBuffer: 0,
     coyote: 0,
     intent: 0,
+    skin: "rescuer",
+    item: null,
+    itemUsed: false,
+    effects: {},
+    shield: false,
+    stun: 0,
   };
 }
 
@@ -315,6 +323,7 @@ function arrive(game) {
   if (cycle && game.cabin)
     game.cabin = newCabin(warpedTime(CLASSIC_IMPACT_SECONDS, CLASSIC_IMPACT_SECONDS, game.stage), freshSeed());
   respawnTeam(game);
+  resetItems(game);
   enterPhase(game, "unknown", UNKNOWN_SECONDS);
   if (exercise || game.flight) advancePhase(game);
 }
@@ -322,6 +331,15 @@ function arrive(game) {
 // Put known cards on top of a room's cycle deck (tests and scripted demos).
 export function stackCycleDeck(game, picks) {
   campaigns.get(game).cycleDeck.cards.unshift(...picks);
+}
+
+// The character and item a player brings, from their own shop inventory.
+export function setLoadout(game, id, loadout = {}) {
+  const p = game.players.find((q) => q.id === id);
+  if (!p || typeof loadout !== "object") return false;
+  if ("skin" in loadout) p.skin = validSkin(loadout.skin);
+  if ("item" in loadout) p.item = validItem(loadout.item);
+  return true;
 }
 
 export function startFieldPractice(game, id, kind, form = "variant") {
@@ -337,8 +355,8 @@ export function startFieldPractice(game, id, kind, form = "variant") {
 function respawn(p, map) {
   delete p.downAt;
   delete p.holdPanel; delete p.driftX; delete p.driftZ; delete p.lastHit; delete p.hitAt; delete p.hitUntil;
-  const { wins, rescues } = p;
-  Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues });
+  const { wins, rescues, skin, item, itemUsed } = p;
+  Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues, skin, item, itemUsed });
 }
 
 function respawnTeam(game) {
@@ -653,13 +671,22 @@ function movePlayer(
     z = Number(input?.z);
   if (!Number.isFinite(x)) x = 0;
   if (!Number.isFinite(z)) z = 0;
+  if (input?.use) {
+    input.use = false;
+    useItem(game, p);
+  }
+  // A slip or a punch leaves a moment without control.
+  if (p.stun > 0) {
+    p.stun = Math.max(0, p.stun - dt);
+    x = z = 0;
+  }
   const length = Math.max(1, Math.hypot(x, z));
   x /= length;
   z /= length;
   if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)) ||
       game.cabin.breaks.some(e=>e.id===p.holdPanel))) delete p.holdPanel;
   const gripAnchor = p.holdPanel!=null && game.cabin ? cabinHandlePoint(p.holdPanel) : null;
-  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet);
+  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game);
   // The gait the player asks for. Views pace footsteps by it, so a push alone never walks.
   p.intent = gripAnchor ? 0 : Math.round(Math.hypot(x, z) * speed * 100) / 100;
   const traction = wet > 0.4 ? 2.4 : p.grounded ? 9 : (x || z) ? 5.8 : 0.9,
@@ -716,7 +743,7 @@ function movePlayer(
   if (input?.jump) input.jump = false;
   p.coyote = p.grounded ? 0.085 : Math.max(0, (p.coyote || 0) - dt);
   if (p.jumpBuffer > 0 && p.coyote > 0) {
-    p.vy = 5.5;
+    p.vy = 5.5 * jumpFactor(p);
     p.grounded = false;
     p.jumpBuffer = p.coyote = 0;
   }
@@ -737,9 +764,11 @@ function movePlayer(
   // An intact roof overhead takes most of the weather and debris: hiding indoors buys time.
   if (game.cycle && !game.flight && !unsupported && p.hp < hpBefore && shelteredIndoors(game, map, p))
     p.hp = hpBefore - (hpBefore - p.hp) * (1 - SHELTER_RELIEF);
+  // Helmet: less of every blow; lifebuoy: the water itself no longer drowns you.
+  if (p.hp < hpBefore) p.hp = hpBefore - (hpBefore - p.hp) * damageFactor(p) * (floats(p) && wet > 0.3 ? 0.25 : 1);
   // A risen sea is cold open water: treading it wears a responder down; wading is safe.
   if (!game.flight && !unsupported && game.disaster !== "tsunami" && game.hazard.seaRise > 0 &&
-      wet > 0.55 && p.grace <= 0 && p.hp > 0 && game.phase === "impact") {
+      wet > 0.55 && p.grace <= 0 && p.hp > 0 && game.phase === "impact" && !floats(p)) {
     p.hp -= 10 * dt;
     if (p.hp <= 0) cause = "flood";
   }
@@ -752,7 +781,8 @@ function movePlayer(
   if (broken && p.dropFrom == null) p.dropFrom = p.y;
   if (!broken) p.dropFrom = null;
   const inertialLift=game.cabin && machinery ? machinery.ay*(gripAnchor ? .10 : 1) : 0;
-  p.vy += (-G + inertialLift + (broken ? 0 : wet * (14.6 - p.vy * 3.6) + stormLift)) * dt;
+  p.vy += (-G * gravityFactor(p) + inertialLift + (broken ? 0 : wet * ((floats(p) ? 19 : 14.6) - p.vy * 3.6) + stormLift)) * dt;
+  if (glides(p) && p.vy < -2.2) p.vy = -2.2;
   const previousFeet = p.y;
   p.y += p.vy * dt;
   let floor = game.cabin ? cabinWalkHeight(game.cabin,p.x,p.z,previousFeet) : broken ? -Infinity :
@@ -793,7 +823,8 @@ function movePlayer(
       (game.phase === "impact" || p.stormFall) &&
       p.vy < -10 &&
       p.grace === 0 &&
-      p.hp > 0
+      p.hp > 0 &&
+      !softLanding(p)
     ) {
       p.hp -= Math.min(70, (-p.vy - 10) * 7);
       if (p.hp <= 0) cause = "fall";
@@ -811,6 +842,13 @@ function movePlayer(
     p.hp = 0;
     p.lost = true;
     cause = game.cabin ? "cabin-fall" : "overboard";
+  }
+  // A shield turns one blow that would finish you into a close call (not a fall into the void).
+  if (p.hp <= 0 && p.shield && !p.lost) {
+    p.shield = false;
+    p.hp = 40;
+    p.grace = 1.5;
+    cause = undefined;
   }
   if (p.hp <= 0) {
     p.hp = 0;
@@ -1021,6 +1059,7 @@ export function stepGame(game, inputs, dt = STEP) {
     for (const [id, at] of game.groundPlan.buildings)
       if (at <= game.collapse.t) game.destroyed[id] = true;
   }
+  if (game.mapKind === "field") stepItems(game, dt);
   const pulse =
     !game.flight && (violent || game.phase === "warning") && updateHazard(game, game.map);
   const secondary = secondaryContext(game),

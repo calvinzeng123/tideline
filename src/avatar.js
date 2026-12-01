@@ -116,7 +116,7 @@ function loadAsset() {
   return rescuerAsset;
 }
 
-function contactShadow() {
+export function contactShadow() {
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(0.93, 0.71),
     new THREE.ShaderMaterial({

@@ -23,11 +23,12 @@ export function controls(
     lookY = 0,
     axisX = 0,
     axisZ = 0,
-    jump = false;
+    jump = false,
+    use = false;
   function reset() {
     keys.clear();
     axisX = axisZ = 0;
-    jump = false;
+    jump = use = false;
     if (lookId !== null && canvas.hasPointerCapture(lookId)) canvas.releasePointerCapture(lookId);
     if (stickId !== null && stick.hasPointerCapture(stickId)) stick.releasePointerCapture(stickId);
     lookId = stickId = null;
@@ -43,6 +44,7 @@ export function controls(
     "ArrowUp",
     "ArrowDown",
     "Space",
+    "KeyQ",
     "ShiftLeft",
     "ShiftRight",
   ];
@@ -54,6 +56,7 @@ export function controls(
       view.lastInputAt = performance.now();
       keys.add(e.code);
       if (e.code === "Space" && !e.repeat) jump = true;
+      if (e.code === "KeyQ" && !e.repeat) use = true;
     },
     options,
   );
@@ -98,6 +101,14 @@ export function controls(
       stickId = null;
       axisX = axisZ = 0;
       knob.style.transform = "";
+    },
+    options,
+  );
+  document.querySelector("#use-item")?.addEventListener(
+    "pointerdown",
+    (e) => {
+      e.preventDefault();
+      if (getInputEnabled()) { use = true; view.lastInputAt = performance.now(); }
     },
     options,
   );
@@ -159,12 +170,13 @@ export function controls(
       x: (ax * c + az * s) / len,
       z: (az * c - ax * s) / len,
       jump,
+      use,
       sprint:
         keys.has("ShiftLeft") ||
         keys.has("ShiftRight") ||
         Math.hypot(axisX, axisZ) > 0.88,
     };
-    jump = false;
+    jump = use = false;
     return data;
   }
   return {

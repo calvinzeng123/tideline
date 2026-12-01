@@ -12,6 +12,7 @@ import * as THREE from "three";
 import { createHorizon } from "./horizon.js";
 import { moodFor } from "./moods.js";
 import { createSinkholeView } from "./sinkhole-view.js";
+import { createItemView } from "./item-view.js";
 import { hazardFor } from "./hazard-view.js";
 import { waterHeightAt, smokeDensityAt, wildfireExposureAt } from "./disasters.js";
 import { createSubmergedView } from "./submerged.js";
@@ -19,6 +20,8 @@ import { createSea } from "./sea.js";
 import { createCoastalWeather } from "./coastal-weather.js";
 import { createDetailTextures } from "./detail-textures.js";
 import { createRescuer } from "./avatar.js";
+import { createHero } from "./heroes.js";
+import { skinById, validSkin } from "./skins.js";
 import { getMap, smooth } from "./terrain.js";
 import { islandThemes } from "./island-themes.js";
 import { createRegionArchitecture } from "./region-architecture.js";
@@ -130,7 +133,7 @@ function createActors(scene, camera, map, canvas) {
     }
   }
   let previousId = "";
-  function update(step, state, view, players, gone, time) {
+  function update(step, state, view, players, gone, time, decorate) {
     const canvasW = canvas.clientWidth, canvasH = Math.max(1, canvas.clientHeight);
     const selfId = view.selfId || view.id || players[0]?.id;
     const self = players.find((p) => p.id === selfId) || players[0];
@@ -143,10 +146,23 @@ function createActors(scene, camera, map, canvas) {
         disposeTree(a.shadow);
         avatars.delete(id);
       }
+    // The water a swimmer is in: the tsunami, or a cycle round's rising sea.
+    const water = hazardFor(state, "tsunami") || (state.phase === "impact" && state.hazard?.seaRise > 0 ? state.hazard : null);
     for (const p of players) {
       let a = avatars.get(p.id);
+      const skinId = validSkin(p.skin);
+      if (a && a.skinId !== skinId) {
+        scene.remove(a.root, a.shadow);
+        a.dispose();
+        disposeTree(a.root);
+        disposeTree(a.shadow);
+        avatars.delete(p.id);
+        a = null;
+      }
       if (!a) {
-        a = createRescuer(p.slot || 0);
+        const skin = skinById[skinId];
+        a = skin.kind === "hero" ? createHero(skin, p.slot || 0) : createRescuer(p.slot || 0);
+        a.skinId = skinId;
         a.label = labelForPlayer(p.name || "队员");
         a.root.add(a.label);
         a.root.position.set(p.x, p.y, p.z);
@@ -167,7 +183,8 @@ function createActors(scene, camera, map, canvas) {
       );
       const limit = 10.5 * step;
       a.root.rotation.y += Math.max(-limit, Math.min(limit, turn * Math.min(1, step * 11)));
-      a.update(step, p, speed);
+      a.update(step, p, speed, { waterDepth: water ? waterHeightAt(water, p.x, p.z) - p.y : 0 });
+      decorate?.(a, p);
       a.label.visible = p.id !== selfId;
       if (a.label.visible) {
         const compact = canvasW <= 600 || canvasH <= 500;
@@ -451,6 +468,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
   let skyBlend=0,lastShadow=-1,roll=0;
 
   const actors = createActors(scene,camera,map,canvas), bodies = impactBodies(scene,maps,theme);
+  const items = createItemView(scene, map);
   const camFocus = new THREE.Vector3(), look = actors.look;
   const evolving = createEvolvingView(scene,map);
   let time = 0,
@@ -522,7 +540,8 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     fault?.update(state);
     const gone = (x, z) =>
       state.collapse && failureAt(fault?.plan, x, z) <= state.collapse.t;
-    const self = actors.update(step,state,view,players,gone,time);
+    const self = actors.update(step,state,view,players,gone,time,items.dress);
+    items.update(state, step);
     const hazard = state.hazard || {},
       strength = hazard.intensity || 0;
     if (
@@ -629,7 +648,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     groundFX?.dispose();
     fault?.dispose();
     submerged.dispose();
-    horizon.dispose();sinkholes.dispose();weather.dispose();offshore.dispose();records?.dispose();
+    horizon.dispose();sinkholes.dispose();items.dispose();weather.dispose();offshore.dispose();records?.dispose();
     fx.dispose();
     actors.dispose();
     disposeTree(scene);
@@ -663,6 +682,7 @@ function createAirWorld(canvas, seed, quality, flight) {
   scene.add(sun,sun.target);
   const plane = inCabin ? createCabinView(scene,seed) : createFlightView(scene);
   const actors = createActors(scene,camera,map,canvas);
+  const items = createItemView(scene, map);
   const openedAt=performance.now();
   const overview=new THREE.Vector3(30,38,41), focus=new THREE.Vector3(0,12,0), aim=new THREE.Vector3();
   let width=0,height=0,clock=0,lastSnapshot=null,sinceSnapshot=0,disposed=false;
@@ -701,7 +721,8 @@ function createAirWorld(canvas, seed, quality, flight) {
     else plane.update(flightFrame(state.flight,seed,machineTime(state,t)),clock);
     const players=state.players.filter(p=>p.space==="field" && !p.spectating);
     const gone=inCabin ? (x,z)=>!Number.isFinite(cabinFloorAt(cabin,x,z)) : ()=>false;
-    actors.update(dt,state,view,players,gone,clock);
+    actors.update(dt,state,view,players,gone,clock,items.dress);
+    items.update(state, dt);
     const remaining = !inCabin && state.phase==="warning" && !view.reducedMotion && !view.firstPerson &&
       !(view.lastInputAt>=openedAt) ? Math.max(0,1-clock/2.45) : 0;
     const blend=remaining*remaining*(3-2*remaining);

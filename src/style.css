@@ -2276,3 +2276,19 @@ dialog.editing-touch.placing-touch {
 #watch-list small { font-size: 11px; color: var(--muted); }
 .watch-hp { display: block; height: 4px; background: #2a3532; }
 .watch-hp i { display: block; height: 100%; background: linear-gradient(90deg, #ff6a55, var(--lime)); }
+#use-item {
+  pointer-events: auto;
+  position: absolute;
+  width: 50px;
+  height: 50px;
+  right: max(96px, calc(env(safe-area-inset-right) + 72px));
+  bottom: max(96px, calc(env(safe-area-inset-bottom) + 72px));
+  border-radius: 50%;
+  border: 1px solid #f4d35e;
+  background: #2b2310b3;
+  color: #ffe28a;
+  font-size: 20px;
+  touch-action: none;
+}
+#use-item[hidden] { display: none; }
+#item-hint[hidden] { display: none; }

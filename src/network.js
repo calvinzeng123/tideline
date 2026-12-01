@@ -4,7 +4,7 @@ import {
   newGame,
   startRound,
   startFieldPractice,
-  setMode,setDoubleHazards,
+  setMode,setDoubleHazards,setLoadout,
   operateDoor, toggleCabinHold,
   stepGame,
 } from "./sim.js";
@@ -12,11 +12,12 @@ import { normalizeInput } from "./room.js";
 import { emitSignal, liveSignals } from "./crew-signals.js";
 import { addSoloBots, createBotController } from "./bots.js";
 
-function soloSession({ name, onState, practice, practiceForm, bots = false, botCount = bots ? 3 : 0 }) {
+function soloSession({ name, onState, practice, practiceForm, bots = false, botCount = bots ? 3 : 0, loadout }) {
   const id = "solo";
   const state = newGame("");
   const inputs = new Map();
   addPlayer(state, id, name);
+  setLoadout(state, id, loadout);
   const crewSize = addSoloBots(state, botCount);
   const driveCrew = crewSize ? createBotController(state) : null;
   if (practice) startFieldPractice(state, id, practice, practiceForm);
@@ -57,6 +58,7 @@ function soloSession({ name, onState, practice, practiceForm, bots = false, botC
       return changed;
     },
     cabinHold(held) { return toggleCabinHold(state,id,held); },
+    setLoadout(next) { const changed = setLoadout(state, id, next); if (changed) onState?.(state); return changed; },
     door(doorId, open) {
       return operateDoor(state, id, doorId, open);
     },
@@ -111,7 +113,7 @@ export async function openSession(options = {}) {
   // Some mobile browsers drop a pending upgrade when resuming a previously idle tab.
   // Reuse the allocation; application errors (including a full room) are final.
   for (let attempt = 0; ; attempt++) {
-    try { return await connectSocket(url, code, ownerKey, name, onState, onClose); }
+    try { return await connectSocket(url, code, ownerKey, name, onState, onClose, options.loadout); }
     catch (e) {
       if (!e.transient || attempt >= 2) throw e;
       await new Promise(resolve => setTimeout(resolve, 450 * (attempt + 1)));
@@ -119,12 +121,13 @@ export async function openSession(options = {}) {
   }
 }
 
-function connectSocket(url, code, ownerKey, name, onState, onClose) {
+function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
   const ws = new WebSocket(url);
   return new Promise((resolve, reject) => {
     let joined = false,
       quit = false,
       pendingJump = false,
+      pendingUse = false,
       latest = {},
       lastSent = "",
       lastSentAt = 0;
@@ -147,6 +150,7 @@ function connectSocket(url, code, ownerKey, name, onState, onClose) {
       input(data) {
         latest = data;
         if (data.jump) pendingJump = true;
+        if (data.use) pendingUse = true;
       },
       start() {
         send({ type: "start" });
@@ -158,6 +162,7 @@ function connectSocket(url, code, ownerKey, name, onState, onClose) {
         send({ type: "mode", mode });
       },
       cabinHold(held) { send({type:"cabinHold",held}); },
+      setLoadout(next) { send({ type: "loadout", loadout: next }); },
       door(id, open) {
         send({ type: "door", id, open });
       },
@@ -166,7 +171,7 @@ function connectSocket(url, code, ownerKey, name, onState, onClose) {
         ws.close();
       },
     };
-    ws.addEventListener("open", () => send({ type: "hello", ownerKey, name }));
+    ws.addEventListener("open", () => send({ type: "hello", ownerKey, name, loadout }));
     ws.addEventListener("message", (event) => {
       let packet;
       try {
@@ -193,14 +198,16 @@ function connectSocket(url, code, ownerKey, name, onState, onClose) {
           const payload = normalizeInput(null, {
             ...latest,
             jump: pendingJump,
+            use: pendingUse,
           });
           const key = [payload.x, payload.z, payload.sprint].join(",");
           const now = performance.now();
-          if (pendingJump || key !== lastSent || now - lastSentAt > 340) {
+          if (pendingJump || pendingUse || key !== lastSent || now - lastSentAt > 340) {
             send({ type: "input", ...payload });
             lastSent = key;
             lastSentAt = now;
             pendingJump = false;
+            pendingUse = false;
           }
         }, 33);
         resolve(session);

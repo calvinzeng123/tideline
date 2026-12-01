@@ -4,6 +4,7 @@ import {
   setMode,
   setOpeningField,
   setDoubleHazards,
+  setLoadout,
   STEP,
   newGame,
   addPlayer,
@@ -30,6 +31,7 @@ export function normalizeInput(previous, data) {
     x: axis(data.x),
     z: axis(data.z),
     jump: !!previous?.jump || data.jump === true,
+    use: !!previous?.use || data.use === true,
     sprint: data.sprint === true,
   };
 }
@@ -154,6 +156,7 @@ export class Room {
           return;
         }
         id = playerId;
+        setLoadout(this.game, id, data.loadout);
         clearTimeout(handshakeTimeout);
         this.peers.set(id, send);
         send(
@@ -185,6 +188,8 @@ export class Room {
       } else if (data.type === "cabinHold" && typeof data.held === "boolean" && toggleCabinHold(this.game,id,data.held)) {
         this.broadcast();
       } else if (data.type === "openingField" && setOpeningField(this.game, id, data.kind)) {
+        this.broadcast();
+      } else if (data.type === "loadout" && setLoadout(this.game, id, data.loadout)) {
         this.broadcast();
       } else if (data.type === "mode" && setMode(this.game, id, data.mode)) {
         this.broadcast();
