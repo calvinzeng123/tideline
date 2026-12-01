@@ -130,7 +130,7 @@ test("pressure thresholds invert the curve; only cycle impact clocks warp", () =
   assert.ok(machineTime({ cycle: true, phase: "impact", duration: 42, stage: 1 }, 30) > 40);
 });
 
-import { newGame, addPlayer, startRound, stepGame, STEP } from "../src/sim.js";
+import { newGame, addPlayer, startRound, stepGame, stackCycleDeck, STEP } from "../src/sim.js";
 
 function advanceTo(g, phase, limit = 200000) {
   const inputs = new Map();
@@ -176,8 +176,11 @@ test("a round ends at once when every entrant is out, and when one of several re
   const duo = newGame("", 6, "classic");
   addPlayer(duo, "a", "甲");
   addPlayer(duo, "b", "乙");
+  // A mild card and a sturdy survivor: this checks the rule, not the storm.
+  stackCycleDeck(duo, ["hail"]);
   startRound(duo, "a");
   advanceTo(duo, "impact");
+  duo.players[0].hp = 1e6;
   duo.players[1].alive = false;
   for (let i = 0; i < 2.6 / STEP; i++) stepGame(duo, new Map());
   assert.equal(duo.phase, "intermission");
