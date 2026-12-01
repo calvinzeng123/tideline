@@ -204,6 +204,8 @@ test("players on either of the last two slabs can wait for the warning and cross
         dz = known.z - p.z,
         len = Math.hypot(dx, dz);
       inputs.set(p.id, len > 0.22 ? { x: dx / len, z: dz / len } : {}); // Walking is sufficient.
+      // Full-pressure shaking in the classic cycle can shove a motionless player; pin the camper until its slab goes.
+      if (g.collapse && g.collapse.t < last[0]) Object.assign(camper, { x: origin.x + 0.9, z: origin.z, vx: 0, vz: 0 });
       stepGame(g, inputs);
       if (g.collapse && failureAt(publicView, p.x, p.z) === STANDING)
         enteredAt = Math.min(enteredAt, g.collapse.t);

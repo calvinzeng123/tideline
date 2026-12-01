@@ -9,6 +9,7 @@ import {
   startRound,
   setMode,
   setDoubleHazards,
+  stackCycleDeck,
   operateDoor,
   stepGame,
 } from "../src/sim.js";
@@ -223,6 +224,7 @@ test("unknown welcome and hot-join have no hidden event, public transforms and c
       disaster: "hail",
     });
     hidden(a.welcome);
+    stackCycleDeck(r.game, DISASTERS);
     a.action({ type: "start", disaster: "tsunami" });
     r.stop();
     finishPhase(r.game);
@@ -615,6 +617,7 @@ test("one-life rounds exclude mid-round spectators, tally only survivors, and re
     a = addPlayer(g, "a", "甲"),
     b = addPlayer(g, "b", "乙");
   const outpost = g.seed;
+  stackCycleDeck(g, DISASTERS);
   startRound(g, a.id);
   finishPhase(g);
   const c = addPlayer(g, "c", "丙");
@@ -628,7 +631,9 @@ test("one-life rounds exclude mid-round spectators, tally only survivors, and re
   b.hp = 0;
   tick(g, 1);
   assert.ok(b.spectating && b.alive && b.space === "safe");
-  tick(g, 186);
+  // One of two entrants left: the cycle holds the decided round for 2.5 s before settling it.
+  tick(g, 140);
+  assert.equal(g.phase, "impact");
   assert.equal(b.hp, 100);
   const name = g.map.name,
     kind = g.disaster;
@@ -638,7 +643,9 @@ test("one-life rounds exclude mid-round spectators, tally only survivors, and re
   assert.equal(g.phase, "intermission");
   assert.equal(g.mapKind, "safe");
   assert.equal(g.duration, 9);
-  assert.deepEqual(g.lastOutcome, {
+  // A late, high-pressure finish may also have brought in a paired storm.
+  const { secondaryDisaster: _storm, ...outcome } = g.lastOutcome;
+  assert.deepEqual(outcome, {
     round: 1,
     stage: 1,
     sceneName: name,
@@ -763,11 +770,9 @@ test("tsunami injury uses water above the responder's head, including responders
   assert.ok(p.hp < 100);
 });
 
-test("solo and connected custom rooms reveal exactly two simultaneous paired storms only after arrival", async () => {
+test("cycle rounds hide every storm until arrival, then add a paired storm only once pressure builds", async () => {
   const solo = await openSession({ mode: "solo", name: "甲" });
   solo.close();
-  assert.ok(solo.setDoubleHazards(true));
-  solo.start();
   const room = new Room("PAIR", "secret", () => {}),
     hostPeer = new Peer(),
     guest = new Peer();
@@ -776,64 +781,49 @@ test("solo and connected custom rooms reveal exactly two simultaneous paired sto
   room.attach(guest);
   guest.action({ type: "hello" });
   try {
-    guest.action({ type: "doubleHazards", enabled: true });
-    assert.equal(room.game.doubleHazards, false);
-    hostPeer.action({ type: "doubleHazards", enabled: true });
-    assert.equal(guest.latest.doubleHazards, true);
-    hostPeer.action({ type: "start" });
-    room.stop();
-    hostPeer.action({ type: "doubleHazards", enabled: false });
-    assert.equal(guest.latest.doubleHazards, true);
+    let storms = 0;
     for (const g of [solo.state, room.game]) {
+      // Tornado, hail and lightning all admit a companion on these fields.
+      stackCycleDeck(g, ["tornado", "hail", "lightning", "tornado", "hail", "lightning"]);
+      if (g === room.game) hostPeer.action({ type: "start" });
+      else solo.start();
+      if (g === room.game) room.stop();
       finishPhase(g);
-      let pairs = 0;
-      for (let n = 1; n <= 7; n++) {
+      for (let n = 1; n <= 6; n++) {
         hidden(g);
-        assert.equal(g.secondaryHistory[n], undefined);
         finishPhase(g);
+        assert.equal(g.phase, "warning");
+        assert.equal(g.secondaryDisaster, null);
+        finishPhase(g);
+        assert.equal(g.phase, "impact");
+        for (const p of g.players) p.grace = 999;
+        g.elapsed = 1;
+        tick(g, 2);
+        assert.equal(g.secondaryDisaster, null);
+        g.elapsed = g.duration - 12;
+        tick(g, 2);
         if (g.secondaryDisaster) {
-          pairs++;
-          assert.ok(["hail", "lightning", "tornado"].includes(g.disaster));
+          storms++;
           assert.notEqual(g.disaster, g.secondaryDisaster);
           assert.ok(["hail", "lightning"].includes(g.secondaryDisaster));
           assert.equal(g.secondaryHistory[n], g.secondaryDisaster);
-          assert.ok(g.secondaryHazard);
-        } else assert.equal(g.secondaryHazard, null);
-        finishPhase(g);
-        tick(g, 2);
-        if (g === room.game) {
-          room.broadcast();
-          assert.equal(guest.latest.secondaryDisaster, g.secondaryDisaster);
-          assert.deepEqual(
-            guest.last.secondaryHazard,
-            hostPeer.last.secondaryHazard,
-          );
+          if (g === room.game) {
+            room.broadcast();
+            assert.equal(guest.latest.secondaryDisaster, g.secondaryDisaster);
+          }
         }
         const companion = g.secondaryDisaster;
         finishPhase(g);
         assert.equal(g.lastOutcome.secondaryDisaster, companion ?? undefined);
         finishPhase(g);
       }
-      assert.equal(pairs, 2);
-      assert.deepEqual(g.secondaryHistory, {});
     }
+    assert.ok(storms >= 6, "storms " + storms);
   } finally {
     hostPeer.close();
     guest.close();
     room.stop();
   }
-  const plain = host();
-  setMode(plain, "a", "classic");
-  startRound(plain, "a");
-  finishPhase(plain);
-  for (let i = 0; i < 7; i++) {
-    finishPhase(plain);
-    assert.equal(plain.secondaryDisaster, null);
-    finishPhase(plain);
-    finishPhase(plain);
-    finishPhase(plain);
-  }
-  assert.deepEqual(plain.secondaryHistory, {});
 });
 test("secondary lightning strikes and hail independently damage exposed responders and spare indoor responders", () => {
   function trial(main, companion, safe, n) {
@@ -868,6 +858,7 @@ test("secondary lightning strikes and hail independently damage exposed responde
 test("the public room clock launches with silent clients, also after host migration; private lobbies do not auto-start", () => {
   const g = newGame("PUBLIC", 16);
   g.publicMatch = true;
+  stackCycleDeck(g, DISASTERS);
   tick(g, 600);
   assert.equal(g.departureIn, null);
   const a = addPlayer(g, "a", "甲");
@@ -946,6 +937,7 @@ test("outpost doors, cargo and player collisions stay local while the field is a
     atDoor = { x: d.x, z: d.z, y: home.map.groundHeight(d.x, d.z) };
   Object.assign(a, atDoor);
   assert.ok(operateDoor(g, "a", d.id, true));
+  stackCycleDeck(g, DISASTERS);
   startRound(g, "a");
   finishPhase(g);
   const b = addPlayer(g, "b", "队员"),
@@ -1101,6 +1093,7 @@ test("all twelve classic spectator slots stand on the seaward rooftop gallery an
     const g = newGame("ROOFTOP", seed);
     const host = addPlayer(g, "host", "领队");
     assert.equal(host.y, g.map.groundHeight(host.x, host.z));
+    stackCycleDeck(g, DISASTERS);
     startRound(g, host.id);
     finishPhase(g);
     for (let i = 1; i < 12; i++) addPlayer(g, "s" + i, "观察员" + i);

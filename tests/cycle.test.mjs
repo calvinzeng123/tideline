@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  FINAL_SECONDS,
+  pressureAt,
+  roundBase,
+  severity,
+  tempo,
+  warpedTime,
+  cycleWarning,
+} from "../src/pressure.js";
+import { CYCLE_POOL, drawCycleStage, newCycleDeck } from "../src/cycle-deck.js";
+import { DISASTERS } from "../src/disasters.js";
+import { FLIGHT_CHALLENGES, CABIN_CHALLENGE } from "../src/flight.js";
+import { FAULT_COLLAPSE } from "../src/practice-fields.js";
+import { SUITABLE_THEMES } from "../src/campaign.js";
+
+test("pressure never drops within a round and peaks for the final ten seconds", () => {
+  const duration = 42;
+  let last = -1;
+  for (let t = 0; t <= duration; t += 0.25) {
+    const p = pressureAt(t, duration, 1);
+    assert.ok(p >= last - 1e-12, `pressure fell at ${t}`);
+    assert.ok(p >= 0 && p <= 1);
+    last = p;
+  }
+  assert.equal(pressureAt(0, duration, 1), 0);
+  assert.equal(pressureAt(duration - FINAL_SECONDS, duration, 1), 1);
+  assert.equal(pressureAt(duration, duration, 1), 1);
+  assert.ok(pressureAt(16, duration, 1) > 0.4 && pressureAt(16, duration, 1) < 0.6);
+});
+
+test("later rounds start under more pressure, capped", () => {
+  assert.equal(roundBase(1), 0);
+  assert.ok(roundBase(3) > roundBase(2));
+  assert.ok(roundBase(40) <= 0.36);
+  assert.equal(pressureAt(0, 42, 4), roundBase(4));
+  assert.ok(pressureAt(10, 42, 5) > pressureAt(10, 42, 1));
+});
+
+test("severity and tempo scale with pressure; machine clock speeds up", () => {
+  assert.ok(severity(1) > 1.3 && severity(0) < 0.7);
+  assert.equal(tempo(0), 1);
+  assert.ok(Math.abs(tempo(1) - 1.8) < 1e-9);
+  assert.equal(warpedTime(0, 42, 1), 0);
+  assert.ok(Math.abs(warpedTime(5, 42, 1) - 5) < 0.6);
+  let last = 0;
+  for (let t = 0.5; t <= 42; t += 0.5) {
+    const w = warpedTime(t, 42, 1);
+    const rate = (w - last) / 0.5;
+    assert.ok(rate >= 0.99 && rate <= 1.81, `rate ${rate} at ${t}`);
+    last = w;
+  }
+  assert.ok(Math.abs(warpedTime(42, 42, 1) - warpedTime(41, 42, 1) - 1.8) < 1e-9);
+});
+
+test("warnings shorten as the cycle goes on", () => {
+  assert.equal(cycleWarning(1), 8);
+  assert.equal(cycleWarning(3), 7);
+  assert.equal(cycleWarning(50), 4);
+});
+
+test("the pool mixes every disaster, flight machine, cabin breakup and collapse", () => {
+  const expected = [...DISASTERS, ...FLIGHT_CHALLENGES.map((f) => f.id), CABIN_CHALLENGE.id, FAULT_COLLAPSE];
+  assert.deepEqual([...CYCLE_POOL].sort(), expected.sort());
+  assert.equal(CYCLE_POOL.length, 18);
+});
+
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+}
+
+test("each shuffled deck deals every item once, never repeating across a reshuffle", () => {
+  const random = seeded(7);
+  const deck = newCycleDeck();
+  const dealt = [];
+  for (let i = 0; i < 18 * 4; i++) dealt.push(drawCycleStage(deck, random));
+  for (let k = 0; k < 4; k++) {
+    const pass = dealt.slice(k * 18, k * 18 + 18).map((s) => s.pick);
+    assert.deepEqual([...pass].sort(), [...CYCLE_POOL].sort());
+  }
+  for (let i = 1; i < dealt.length; i++) assert.notEqual(dealt[i].pick, dealt[i - 1].pick);
+  const firsts = new Set();
+  for (let seed = 0; seed < 30; seed++) firsts.add(drawCycleStage(newCycleDeck(), seeded(seed)).pick);
+  assert.ok(firsts.size > 8);
+});
+
+test("stages carry a playable field and never revisit the previous map", () => {
+  const random = seeded(3);
+  const deck = newCycleDeck();
+  let previous = null;
+  for (let i = 0; i < 60; i++) {
+    const stage = drawCycleStage(deck, random);
+    if (stage.pick === FAULT_COLLAPSE) {
+      assert.equal(stage.kind, "quake");
+      assert.equal(stage.collapse, true);
+      assert.ok(SUITABLE_THEMES.quake.includes(stage.theme));
+    } else if (DISASTERS.includes(stage.pick)) {
+      assert.equal(stage.kind, stage.pick);
+      assert.ok(SUITABLE_THEMES[stage.kind].includes(stage.theme));
+    } else assert.equal(stage.theme, "flight");
+    if (stage.theme !== "flight" && previous !== "flight") assert.notEqual(stage.theme, previous);
+    previous = stage.theme;
+  }
+});
+
+import { machineTime, pulseClock, timeAtPressure } from "../src/pressure.js";
+
+test("pulse launches come closer together as the round goes on", () => {
+  const launches = [];
+  let last = -1;
+  for (let t = 0; t <= 42; t += 0.05) {
+    const c = pulseClock(t, 42, 1, 9, 4);
+    if (c.last !== last) launches.push((last = c.last));
+  }
+  const gaps = launches.slice(1).map((v, i) => v - launches[i]);
+  assert.ok(gaps[0] > 8);
+  assert.ok(gaps.at(-1) < 4.2);
+  for (let i = 1; i < gaps.length; i++) assert.ok(gaps[i] <= gaps[i - 1] + 1e-9);
+});
+
+test("pressure thresholds invert the curve; only cycle impact clocks warp", () => {
+  for (const target of [0.3, 0.55, 0.9]) {
+    const t = timeAtPressure(target, 42, 2);
+    assert.ok(Math.abs(pressureAt(t, 42, 2) - target) < 1e-9);
+  }
+  assert.equal(machineTime({ cycle: false, phase: "impact", duration: 42, stage: 1 }, 30), 30);
+  assert.equal(machineTime({ cycle: true, phase: "warning", duration: 42, stage: 1 }, 3), 3);
+  assert.ok(machineTime({ cycle: true, phase: "impact", duration: 42, stage: 1 }, 30) > 40);
+});
+
+import { newGame, addPlayer, startRound, stepGame, STEP } from "../src/sim.js";
+
+function advanceTo(g, phase, limit = 200000) {
+  const inputs = new Map();
+  for (let i = 0; i < limit && g.phase !== phase; i++) {
+    if (g.phase !== "impact" && g.remaining > STEP * 2) g.elapsed = Math.max(g.elapsed, g.duration - STEP * 2);
+    stepGame(g, inputs);
+  }
+  assert.equal(g.phase, phase);
+}
+
+test("classic rooms keep cycling random rounds with rising pressure and stage counts", () => {
+  const g = newGame("", 11, "classic");
+  addPlayer(g, "a", "甲");
+  startRound(g, "a");
+  const seen = [];
+  for (let round = 1; round <= 3; round++) {
+    advanceTo(g, "impact");
+    assert.equal(g.cycle, true);
+    assert.equal(g.stage, round);
+    seen.push(g.flight || (g.groundPlan ? "fault-collapse" : g.disaster));
+    const early = g.pressure;
+    g.elapsed = g.duration - 5;
+    g.players[0].hp = 100000;
+    stepGame(g, new Map());
+    if (g.phase === "impact") assert.ok(g.pressure === 1 && g.pressure >= early);
+    advanceTo(g, "intermission");
+  }
+  assert.equal(new Set(seen).size, 3);
+});
+
+test("a round ends at once when every entrant is out, and when one of several remains", () => {
+  const solo = newGame("", 5, "classic");
+  addPlayer(solo, "a", "甲");
+  startRound(solo, "a");
+  advanceTo(solo, "impact");
+  solo.players[0].alive = false;
+  stepGame(solo, new Map());
+  assert.equal(solo.phase, "impact");
+  for (let i = 0; i < 2.6 / STEP; i++) stepGame(solo, new Map());
+  assert.equal(solo.phase, "intermission");
+  assert.equal(solo.lastOutcome.survivors.length, 0);
+
+  const duo = newGame("", 6, "classic");
+  addPlayer(duo, "a", "甲");
+  addPlayer(duo, "b", "乙");
+  startRound(duo, "a");
+  advanceTo(duo, "impact");
+  duo.players[1].alive = false;
+  for (let i = 0; i < 2.6 / STEP; i++) stepGame(duo, new Map());
+  assert.equal(duo.phase, "intermission");
+  assert.deepEqual(duo.lastOutcome.survivors, ["a"]);
+});

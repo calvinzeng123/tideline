@@ -20,6 +20,7 @@ import {
   addPlayer,
   newGame,
   setDoubleHazards,
+  stackCycleDeck,
   startRound,
   stepGame,
   STEP,
@@ -87,7 +88,8 @@ test("both game modes keep all seven natural disaster terrains walkable through 
     room.peers.set("host", (packet) => {
       state = JSON.parse(packet).state;
     });
-    if (mode === "classic") setDoubleHazards(game, "host", true);
+    // Classic rooms run the random cycle; stack the seven natural disasters to cover each terrain.
+    if (mode === "classic") stackCycleDeck(game, DISASTERS);
     startRound(game, "host");
     finish(game);
     const seen = new Set();
@@ -149,7 +151,7 @@ test("both game modes keep all seven natural disaster terrains walkable through 
       if (stage < 7) finish(game);
     }
     assert.deepEqual(seen, new Set(DISASTERS));
-    assert.equal(pairs, mode === "classic" ? 2 : 0);
+    if (mode === "expedition") assert.equal(pairs, 0);
   }
 });
 

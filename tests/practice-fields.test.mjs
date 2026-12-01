@@ -1,3 +1,4 @@
+import { DISASTERS } from "../src/disasters.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -5,6 +6,7 @@ import {
   addPlayer,
   startFieldPractice,
   setOpeningField,
+  stackCycleDeck,
   startRound,
   stepGame,
 } from "../src/sim.js";
@@ -142,6 +144,8 @@ test("a private host's collapse challenge is consumed by its first stop and neve
     game.publicMatch = false;
     assert.ok(setOpeningField(game, "host", FAULT_COLLAPSE));
     assert.equal(game.openingField, FAULT_COLLAPSE);
+    // The classic cycle may deal collapse again; stack natural cards to follow the regular quakes.
+    if (mode === "classic") stackCycleDeck(game, [...DISASTERS, ...DISASTERS]);
     assert.ok(startRound(game, "host"));
     const finish = () => {
       game.elapsed = game.duration - 0.001;
@@ -192,6 +196,7 @@ test("private standard openings retain natural terrain and only override the fir
     assert.equal(setOpeningField(game, "a", "standard:" + kind), false);
     game.publicMatch = false;
     assert.ok(setOpeningField(game, "a", "standard:" + kind));
+    stackCycleDeck(game, DISASTERS);
     startRound(game, "a");
     finish(game);
     for (const [index, seconds] of [8,8,7,7,6,6,5].entries()) {

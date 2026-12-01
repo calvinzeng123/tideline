@@ -19,6 +19,9 @@ import { planCampaign, assignCompanions } from "./campaign.js";
 import { collidePlayer, stepDebris } from "./debris.js";
 import { obstaclePresent, stepDamage, stepFoundations } from "./structures.js";
 import { makeCargo, stepCargo, contactCargo } from "./salvage.js";
+import { cycleWarning, machineTime, pressureAt, roundBase, tempo, warpedTime, FINAL_SECONDS } from "./pressure.js";
+import { drawCycleStage, newCycleDeck } from "./cycle-deck.js";
+import { SUITABLE_THEMES } from "./campaign.js";
 
 export { DISASTERS, waterHeightAt };
 export const READY_SECONDS = 4;
@@ -122,6 +125,8 @@ export function newGame(code = "", seed = freshSeed(), mode = "classic") {
     nextCycleIn: null,
     history: [],
     players: [],
+    cycle: false,
+    pressure: null,
   };
   campaigns.set(game, {
     deck: [],
@@ -129,6 +134,7 @@ export function newGame(code = "", seed = freshSeed(), mode = "classic") {
     knockouts: [],
     roster: [],
     previousTheme: null,
+    cycleDeck: newCycleDeck(),
   });
   setMap(game, seed, "safe");
   return game;
@@ -242,14 +248,24 @@ function arrive(game) {
   const privateState = campaigns.get(game);
   const last = game.history.at(-1);
   const exercise = privateState.practice;
+  // Classic rooms run the endless disaster cycle: one random card per round, harder every round.
+  const cycle = game.mode === "classic" && !exercise;
+  // A private host may still nominate the first card; every later card comes from the deck.
   const choice = openingFieldChoice(exercise ?? game.openingField);
-  const collapseChallenge = choice?.form === "collapse";
+  const drawn = cycle && !choice ? drawCycleStage(privateState.cycleDeck, () => freshSeed() / 4294967296) : null;
+  const collapseChallenge = drawn ? Boolean(drawn.collapse) : choice?.form === "collapse";
   const kind = choice?.kind;
   privateState.standardField = choice?.form === "standard" || Boolean(exercise && privateState.standardPractice);
   const fixedSeed = practiceFields[kind]?.seed;
   const flightOpening = isFlightChallenge(kind);
   const opening = flightOpening ? {kind, theme:"flight"} : fixedSeed === undefined ? null : { kind, theme: FIELD_IDS[fixedSeed % FIELD_IDS.length] };
-  if (exercise) {
+  if (cycle) {
+    privateState.deck = [drawn ? { kind: drawn.kind, theme: drawn.theme } : opening];
+    if (game.completed === 0) {
+      game.history = [];
+      game.secondaryHistory = {};
+    }
+  } else if (exercise) {
     privateState.deck = [opening];
     game.history = [];
     game.completed = 0;
@@ -290,9 +306,19 @@ function arrive(game) {
   privateState.knockouts = [];
   game.round++;
   game.stage = game.completed + 1;
+  game.cycle = cycle;
+  game.pressure = cycle ? roundBase(game.stage) : null;
+  // Breakup times are scheduled on the cabin's own clock, which runs faster as pressure rises.
+  if (cycle && game.cabin)
+    game.cabin = newCabin(warpedTime(CLASSIC_IMPACT_SECONDS, CLASSIC_IMPACT_SECONDS, game.stage), freshSeed());
   respawnTeam(game);
   enterPhase(game, "unknown", UNKNOWN_SECONDS);
   if (exercise || game.flight) advancePhase(game);
+}
+
+// Put known cards on top of a room's cycle deck (tests and scripted demos).
+export function stackCycleDeck(game, picks) {
+  campaigns.get(game).cycleDeck.cards.unshift(...picks);
 }
 
 export function startFieldPractice(game, id, kind, form = "variant") {
@@ -359,6 +385,10 @@ function secondaryContext(game) {
       disaster: game.secondaryDisaster,
       hazard: game.secondaryHazard,
     });
+    // A storm that rolls in mid-round starts its own clock from its arrival.
+    const onset = game.secondaryHazard.onset;
+    if (Number.isFinite(onset))
+      Object.defineProperty(mem.secondary, "elapsed", { get: () => Math.max(0, game.elapsed - onset) });
   }
   return mem.secondary;
 }
@@ -825,7 +855,8 @@ function advancePhase(game) {
     }
     game.history.push(game.disaster);
     if (game.groundPlan) advanceCollapse(game, 0);
-    const warningSeconds = game.groundPlan ? WARNING_TIME : WARNING_SECONDS - Math.floor((game.stage - 1) / 2);
+    if (game.cycle && game.history.length > 12) game.history.splice(0, game.history.length - 12);
+    const warningSeconds = game.groundPlan ? WARNING_TIME : game.cycle ? cycleWarning(game.stage) : WARNING_SECONDS - Math.floor((game.stage - 1) / 2);
     enterPhase(game, "warning", warningSeconds);
     if (game.cabin) game.cabin.t=-warningSeconds;
     if (!game.flight) updateHazard(game, game.map);
@@ -856,6 +887,57 @@ function advancePhase(game) {
   enterPhase(game, "recovery", RECOVERY_SECONDS);
 }
 
+// A round of the cycle is over once nobody, or only one of several entrants, is still standing.
+function cycleDecided(game) {
+  const roster = campaigns.get(game).roster;
+  if (!roster.length) return false;
+  const standing = game.players.filter(
+    (p) => p.alive && p.space === "field" && !p.spectating && roster.includes(p.id),
+  ).length;
+  return standing === 0 || (roster.length > 1 && standing === 1);
+}
+
+// Machines keep their choreography but run on a faster clock, hit harder, and the
+// last ten seconds add a crosswind across the whole deck.
+function pressuredFlightFrame(game) {
+  const frame = flightFrame(game.flight, game.seed, machineTime(game, game.elapsed));
+  if (!game.cycle) return frame;
+  const rate = tempo(game.pressure);
+  for (const b of frame.bodies) {
+    b.vx *= rate;
+    b.vy *= rate;
+    b.vz *= rate;
+  }
+  if (!frame.wind && game.remaining <= FINAL_SECONDS) {
+    const turn = Math.floor(game.elapsed / 3.5) + (game.seed % 4);
+    const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    const [dx, dz] = dirs[turn % 4];
+    frame.wind = { dx, dz, acceleration: 7.5, warning: 0, key: "final-" + turn };
+  }
+  return frame;
+}
+
+// Weather companions supported by the paired-storm renderer and physics.
+const STORM_FIELDS = ["harbor", "farm", "freight", "research", "forest", "downtown", "oldtown", "tramway", "shipyard", "hillside"];
+const STORM_ONSET = 0.55;
+const DECIDED_HOLD_SECONDS = 2.5;
+function addPressureStorm(game) {
+  if (game.secondaryDisaster || game.flight || game.groundPlan || !DISASTERS.includes(game.disaster)) return;
+  if (game.pressure < STORM_ONSET || !STORM_FIELDS.includes(game.map.id)) return;
+  // Hail only needs roofs; lightning also needs the grounded stations its fields provide.
+  const lightningOk = SUITABLE_THEMES.lightning.includes(game.map.id);
+  let kind =
+    game.disaster === "hail" ? "lightning"
+    : game.disaster === "lightning" ? "hail"
+    : (game.seed + game.stage) % 2 ? "hail" : "lightning";
+  if (kind === "lightning" && !lightningOk) kind = game.disaster === "hail" ? null : "hail";
+  if (!kind) return;
+  game.secondaryDisaster = kind;
+  game.secondaryHazard = calmHazard();
+  game.secondaryHazard.onset = game.elapsed;
+  game.secondaryHistory[game.stage] = kind;
+}
+
 export function stepGame(game, inputs, dt = STEP) {
   if (!game.players.length) return;
   if (game.phase === "result") {
@@ -876,8 +958,12 @@ export function stepGame(game, inputs, dt = STEP) {
     game.remaining = Math.max(0, game.duration - game.elapsed);
   }
   const violent = game.phase === "impact";
+  if (game.cycle) {
+    game.pressure = violent ? pressureAt(game.elapsed, game.duration, game.stage) : roundBase(game.stage);
+    if (violent) addPressureStorm(game);
+  }
   if (game.collapse && (violent || game.phase === "warning")) {
-    advanceCollapse(game, game.elapsed + (violent ? WARNING_TIME : 0));
+    advanceCollapse(game, (violent ? machineTime(game, game.elapsed) : game.elapsed) + (violent ? WARNING_TIME : 0));
     stepFoundations(game);
     for (const [id, at] of game.groundPlan.buildings)
       if (at <= game.collapse.t) game.destroyed[id] = true;
@@ -890,7 +976,7 @@ export function stepGame(game, inputs, dt = STEP) {
       (violent || game.phase === "warning") &&
       updateHazard(secondary, game.map);
   const machinery = game.cabin ? updateCabin(game,dt) :
-    game.flight && violent ? flightFrame(game.flight,game.seed,game.elapsed) : null;
+    game.flight && violent ? pressuredFlightFrame(game) : null;
   if (!game.flight) {
     if (violent) stepDamage(game, dt, pulse, secondary, secondaryPulse);
     stepDebris(game, game.map, dt);
@@ -937,6 +1023,17 @@ export function stepGame(game, inputs, dt = STEP) {
       placeSpectatorOnLookout(p, game.safeWorld.map);
       p.elimination = { cause: eliminationCause, elapsed };
       inputs.delete(p.id);
+    }
+  }
+  if (game.cycle && violent) {
+    // Hold the decided round briefly so the last fall and its cause are seen by everyone.
+    if (!cycleDecided(game)) game.decidedAt = null;
+    else if (game.decidedAt == null) game.decidedAt = game.elapsed;
+    else if (game.elapsed - game.decidedAt >= DECIDED_HOLD_SECONDS) {
+      game.decidedAt = null;
+      inputs.clear();
+      completeClassicIsland(game);
+      return;
     }
   }
   if (competitors.length > 1)
