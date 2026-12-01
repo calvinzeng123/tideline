@@ -22,6 +22,7 @@ import { makeCargo, stepCargo, contactCargo } from "./salvage.js";
 import { cycleWarning, machineTime, pressureAt, roundBase, tempo, warpedTime, FINAL_SECONDS } from "./pressure.js";
 import { drawCycleStage, newCycleDeck } from "./cycle-deck.js";
 import { SUITABLE_THEMES } from "./campaign.js";
+import { stepMapPressure } from "./map-pressure.js";
 
 export { DISASTERS, waterHeightAt };
 export const READY_SECONDS = 4;
@@ -87,6 +88,7 @@ function setMap(game, seed, kind, collapseChallenge = false, flight = null) {
   });
   game.groundNotices = [];
   game.collapse = null;
+  game.sinkholes = [];
   game.doors = home?.doors ?? {};
   game.destroyed = home?.destroyed ?? {};
   game.hazard = calmHazard();
@@ -688,6 +690,12 @@ function movePlayer(
     ? 0
     : weatherForces(game, map, p, wet, ground, dt, strikePulse);
   let cause = game.disaster;
+  // A risen sea is cold open water: treading it wears a responder down; wading is safe.
+  if (!game.flight && !unsupported && game.disaster !== "tsunami" && game.hazard.seaRise > 0 &&
+      wet > 0.55 && p.grace <= 0 && p.hp > 0 && game.phase === "impact") {
+    p.hp -= 10 * dt;
+    if (p.hp <= 0) cause = "flood";
+  }
   if (!unsupported && secondary && p.hp > 0) {
     weatherForces(secondary, map, p, 0, ground, dt, secondaryPulse);
     if (p.hp <= 0) cause = secondary.disaster;
@@ -963,7 +971,10 @@ export function stepGame(game, inputs, dt = STEP) {
   const violent = game.phase === "impact";
   if (game.cycle) {
     game.pressure = violent ? pressureAt(game.elapsed, game.duration, game.stage) : roundBase(game.stage);
-    if (violent) addPressureStorm(game);
+    if (violent) {
+      addPressureStorm(game);
+      stepMapPressure(game);
+    }
   }
   if (game.collapse && (violent || game.phase === "warning")) {
     advanceCollapse(game, (violent ? machineTime(game, game.elapsed) : game.elapsed) + (violent ? WARNING_TIME : 0));

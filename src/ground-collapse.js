@@ -38,6 +38,10 @@ export function failureAt(plan, x, z) {
   return plan ? (plan.fails[tileIndex(plan, x, z)] ?? 0) : STANDING;
 }
 export function lostAt(game, x, z) {
+  if (game.sinkholes?.length) {
+    for (const s of game.sinkholes)
+      if (game.elapsed >= s.at && Math.hypot(x - s.x, z - s.z) <= s.r) return true;
+  }
   return !!game.collapse && failureAt(game.groundPlan, x, z) <= game.collapse.t;
 }
 export function cellCenter(board, i) {

@@ -997,6 +997,7 @@ function causeText(cause) {
       landslide: "滚石",
       wildfire: "山火",
       overboard:"跌出机翼",
+      flood:"涨潮淹没",
       "cabin-fall":"坠出客舱",
     }[cause] || scenarioById[cause]?.title || "受伤"
   );
@@ -1182,6 +1183,18 @@ function updateHUD() {
     urgent = advice.urgent;
     objectiveIcon = showSecondary ? scenarioById[local.secondaryDisaster].icon : scenario.icon;
     detail = [primary.reading, secondary?.reading].filter(Boolean).join("　/　");
+    // The island itself giving way outranks the storm's advice.
+    const hole = (local.sinkholes ?? []).find((s) => Math.hypot(me.x - s.x, me.z - s.z) < s.r + 1.2);
+    const rise = phase === "impact" ? local.hazard?.seaRise || 0 : 0;
+    if (hole) {
+      objective = local.elapsed < hole.at ? "脚下正在开裂，马上离开发光的圈" : "前方是塌坑，绕开它";
+      distance = local.elapsed < hole.at ? Math.max(0, hole.at - local.elapsed).toFixed(1) + " s" : "";
+      urgent = true;
+    } else if (rise > 0 && me.y < rise + 1.2) {
+      objective = me.y < rise - 0.6 ? "你在深水里，会被耗尽体力，快上高处" : "海水正在上涨，往高处或楼上走";
+      distance = "水位 " + rise.toFixed(1) + " m";
+      urgent = me.y < rise - 0.6;
+    }
   }
   const marker = $("#objective-icon");
   if (marker.dataset.icon !== objectiveIcon) {

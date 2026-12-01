@@ -11,6 +11,7 @@ import { failureAt } from "./ground-collapse.js";
 import * as THREE from "three";
 import { createHorizon } from "./horizon.js";
 import { moodFor } from "./moods.js";
+import { createSinkholeView } from "./sinkhole-view.js";
 import { hazardFor } from "./hazard-view.js";
 import { waterHeightAt, smokeDensityAt, wildfireExposureAt } from "./disasters.js";
 import { createSubmergedView } from "./submerged.js";
@@ -418,6 +419,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
   scene.add(sun, sun.target);
   const terrain = addRegionGround(scene, map, maps, theme, fault);
   const architecture = createRegionArchitecture(scene, THREE, map, maps, fault);
+  const sinkholes = createSinkholeView(scene, map);
   const groundFX = fault && groundEffects(scene, map, loader, maps);
   const renderPartById=new Map(map.parts.map(p=>[p.id,p]));
   const water = createSea(scene,map,theme,loader,horizon,fault);
@@ -540,6 +542,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     roll=THREE.MathUtils.damp(roll,view.reducedMotion?0:structuralShock*Math.sin(time*28)*.026,10,step);
     camera.rotateZ(roll);
     terrain.update(camera,low,state);
+    sinkholes.update(state, time);
     architecture.update(
       step,
       { ...state, renderPartById, groundPlan: state.collapse ? fault?.plan : null },
@@ -572,7 +575,8 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
       scene.fog.color.lerp(fogColor.setHex(0x837461), Math.min(.9, soot*1.9));
       scene.fog.density += soot*.094;
     }
-    const waveState=hazardFor(state,"tsunami");
+    // A cycle round's rising sea drives the same surface, immersion and contact visuals.
+    const waveState=hazardFor(state,"tsunami") || (state.mapKind==="field" && state.phase==="impact" && state.hazard?.seaRise>0 ? state.hazard : null);
     const seaLevel=waveState?waterHeightAt(waveState,camera.position.x,camera.position.z):0;
     const wetDepth=seaLevel-camera.position.y;
     const immersion=submerged.update(time,step,camera,wetDepth);
@@ -612,7 +616,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     groundFX?.dispose();
     fault?.dispose();
     submerged.dispose();
-    horizon.dispose();weather.dispose();offshore.dispose();records?.dispose();
+    horizon.dispose();sinkholes.dispose();weather.dispose();offshore.dispose();records?.dispose();
     fx.dispose();
     actors.dispose();
     disposeTree(scene);

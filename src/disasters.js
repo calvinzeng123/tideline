@@ -98,7 +98,8 @@ function offshoreWaterHeight(h, x, z) {
 }
 
 export function waterHeightAt(h,x,z) {
-  return Math.max(offshoreWaterHeight(h,x,z),boreLevelAt(h,x,z));
+  // A cycle round's rising sea floods everything below one level, whatever the disaster.
+  return Math.max(offshoreWaterHeight(h,x,z),boreLevelAt(h,x,z),h.seaRise || 0);
 }
 function trailCrestAt(h, x, z) {
   if (!h.trailCrest) return 0;

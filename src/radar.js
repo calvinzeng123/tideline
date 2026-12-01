@@ -114,8 +114,41 @@ export function radar(canvas) {
     ctx.imageSmoothingEnabled = true;
   }
   const screen = (n) => mid + n * scale;
+  // Coarse ground heights for painting the rising sea of a cycle round.
+  let heights = null;
+  const FLOOD_RES = 64;
+  function floodGrid() {
+    heights = new Float32Array(FLOOD_RES * FLOOD_RES);
+    for (let j = 0; j < FLOOD_RES; j++)
+      for (let i = 0; i < FLOOD_RES; i++)
+        heights[j * FLOOD_RES + i] = map.groundHeight(((i + 0.5) * size / FLOOD_RES - mid) / scale, ((j + 0.5) * size / FLOOD_RES - mid) / scale);
+  }
+  function drawLivingMap(state) {
+    const rise = state.phase === "impact" ? state.hazard?.seaRise || 0 : 0;
+    if (rise > 0) {
+      if (!heights) floodGrid();
+      const cell = size / FLOOD_RES;
+      ctx.fillStyle = "#1d6f8ccc";
+      for (let j = 0; j < FLOOD_RES; j++)
+        for (let i = 0; i < FLOOD_RES; i++)
+          if (heights[j * FLOOD_RES + i] < rise) ctx.fillRect(i * cell, j * cell, cell + 0.4, cell + 0.4);
+    }
+    for (const s of state.sinkholes ?? []) {
+      const open = state.elapsed >= s.at;
+      ctx.beginPath();
+      ctx.arc(screen(s.x), screen(s.z), Math.max(2, s.r * scale), 0, Math.PI * 2);
+      if (open) {
+        ctx.fillStyle = "#050607";
+        ctx.fill();
+      }
+      ctx.strokeStyle = open ? "#7b5a45" : "#ffa23a";
+      ctx.lineWidth = open ? 1 : 1.6;
+      ctx.stroke();
+    }
+  }
   function build(state, key) {
     currentKey = key;
+    heights = null;
     lastTileTick = -1;
     dry = null;
     map = getMap(state.seed, state.flight ? "flight" : state.mapKind);
@@ -191,6 +224,7 @@ export function radar(canvas) {
       ctx.scale(zoom, zoom);
     }
     ctx.drawImage(base, 0, 0);
+    if (state.mapKind === "field" && !state.flight) drawLivingMap(state);
     for (const b of map.buildings || []) {
       const lost = state.destroyed?.[b.propId] || state.destroyed?.[b.id],
         w = b.w * scale,

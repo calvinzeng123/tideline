@@ -15,13 +15,13 @@ export function createSea(scene,map,theme,loader,sky,fault) {
     boreCount:{value:0},boreSites:{value:Array.from({length:MAX_LOCAL_EVENTS},()=>new T.Vector4())},
     boreAxes:{value:Array.from({length:MAX_LOCAL_EVENTS},()=>new T.Vector4())},
     clock:{value:0},extent:{value:extent},bed:{value:bottom},skyMap:{value:sky.day},stormMap:{value:sky.storm},weather:{value:0},fields:{value:fields},
-    direction:{value:new T.Vector2(0,1)},front:{value:0},flood:{value:0},crest:{value:0},width:{value:9},
+    direction:{value:new T.Vector2(0,1)},front:{value:0},flood:{value:0},rise:{value:0},crest:{value:0},width:{value:9},
     trailFront:{value:0},trailCrest:{value:0},returnFront:{value:0},returnCrest:{value:0},rotation:{value:sky.angle},
     air:{value:new T.Color(0x84989e)},sun:{value:new T.Vector3(...theme.sunPos).normalize()},
     seaTone:{value:new T.Vector3(...theme.surf)},strength:{value:0},immersed:{value:0}
   };
   const common=`
-    uniform float clock,extent,front,flood,crest,width,returnCrest,returnFront,trailCrest,trailFront;
+    uniform float clock,extent,front,flood,rise,crest,width,returnCrest,returnFront,trailCrest,trailFront;
     uniform vec2 direction;
     uniform int boreCount;
     uniform vec4 boreSites[${MAX_LOCAL_EVENTS}],boreAxes[${MAX_LOCAL_EVENTS}];
@@ -45,7 +45,7 @@ export function createSea(scene,map,theme,loader,sky,fault) {
       float back=dot(xz,direction)-returnFront;
       float second=exp(-back*back/(w*w*1.8225));
       float tail=(dot(xz,direction)-trailFront)/(.82*w);
-      return vec3(flood*clamp((q+1.)/18.,0.,1.)+crest*pulse+returnCrest*second+trailCrest*exp(-tail*tail),pulse,q);
+      return vec3(max(rise,flood*clamp((q+1.)/18.,0.,1.)+crest*pulse+returnCrest*second+trailCrest*exp(-tail*tail)),pulse,q);
     }
     uniform sampler2D bed;
     float landElevation(vec2 v){
@@ -194,8 +194,9 @@ export function createSea(scene,map,theme,loader,sky,fault) {
   const curl=new T.Mesh(lipGeometry,lipSurface);curl.name="Breaking wave lip";
   curl.frustumCulled=false;curl.renderOrder=2;scene.add(curl);
   return {update(t,h,air,sun,weather,immersed=0,destroyed,doors){
-    mat.transparent=Boolean(h.water);
-    contacts?.(Boolean(h.water) && immersed<.75,destroyed,doors);
+    const flooded=Boolean(h.water||h.seaRise);
+    mat.transparent=flooded;
+    contacts?.(flooded && immersed<.75,destroyed,doors);
     u.immersed.value=immersed;
     u.boreCount.value=0;
     for (const e of h.localEvents || []) {
@@ -208,7 +209,7 @@ export function createSea(scene,map,theme,loader,sky,fault) {
     }
     u.weather.value=weather;curl.visible=(h.crest||0)>1.2&&immersed<.75;
     u.clock.value=t;u.direction.value.set(h.dirX??0,h.dirZ??1);u.width.value=h.width||9;
-    u.front.value=h.front||0;u.flood.value=h.water||0;u.crest.value=h.crest||0;
+    u.front.value=h.front||0;u.flood.value=h.water||0;u.rise.value=h.seaRise||0;u.crest.value=h.crest||0;
     u.trailFront.value=h.trailFront||0;u.trailCrest.value=h.trailCrest||0;
     u.returnFront.value=h.returnFront||0;u.returnCrest.value=h.returnCrest||0;u.strength.value=h.intensity||0;
     u.air.value.copy(air);u.sun.value.copy(sun);
