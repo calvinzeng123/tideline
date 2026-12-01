@@ -89,8 +89,24 @@ function reachable(ids) {
   return seen.size===ids.size;
 }
 // Only the authority owns the shuffled plan. The network sees each wave at its warning.
-const schedules=new WeakMap();
-export function newCabin(duration, secret) {
+const schedules=new WeakMap(), hunts=new WeakMap();
+function huntBay(c, plan, players) {
+  const keep=new Set(CABIN_PANELS.map(p=>p.id));
+  for(const e of plan) if(e.id!=null) keep.delete(e.id);
+  const removable=[...keep].filter(id=>{const left=new Set(keep);left.delete(id);return left.size>0 && reachable(left);});
+  const crowd=new Map();
+  for(const p of players) {
+    if(!p.alive || p.spectating || p.space==="safe") continue;
+    const id=cabinPanelAt(p.x,p.z);
+    if(id>=0) crowd.set(id,(crowd.get(id)||0)+1);
+  }
+  const most=Math.max(0,...removable.map(id=>crowd.get(id)||0));
+  const pool=removable.filter(id=>(crowd.get(id)||0)===most);
+  return hunts.get(plan).choose(pool.length ? pool : removable);
+}
+// `hunting`: in the cycle the next bay to go is chosen when its warning starts, picking
+// the most crowded bay that can drop without cutting the cabin in two. Nobody can camp.
+export function newCabin(duration, secret, hunting = false) {
   let n=secret>>>0;
   const choose=items=>{
     n=(Math.imul(n,1664525)+1013904223)>>>0;
@@ -107,12 +123,13 @@ export function newCabin(duration, secret) {
     const id=choose(removable); keep.delete(id); order.push(id);
   }
   // Even in the shorter expedition all 6 waves provide a full 3.4 s warning.
-  const groups=[2,2,2,1,1,1], lead=3.4, first=4.3, last=duration-3.1;
+  const groups=hunting ? [1,1,1,1,1,1,1,1,1] : [2,2,2,1,1,1], lead=3.4, first=4.3, last=duration-3.1;
   const events=[]; let cursor=0;
   groups.forEach((count,i)=>{
     const fall=first+(last-first)*i/(groups.length-1);
-    for(let j=0;j<count;j++) events.push({id:order[cursor++],at:fall-lead,fall});
+    for(let j=0;j<count;j++) events.push({id:hunting ? null : order[cursor++],at:fall-lead,fall});
   });
+  hunts.set(events, { choose });
   function item(id,kind,x,y,z,locked=false) {
     return {id,kind,x,y,z,vx:0,vy:0,vz:0,yaw:id*.79,rz:0,spin:0,locked};
   }
@@ -130,7 +147,9 @@ export function updateCabin(game,dt) {
   if(game.phase!=="impact") return;
   c.t=machineTime(game,game.elapsed);
   const plan=schedules.get(c);
+  for(const e of plan) if(e.id==null && e.at<=c.t) e.id=huntBay(c,plan,game.players);
   for(const e of plan) {
+    if(e.id==null) continue;
     if(c.t+1e-7>=e.fall) {
       if(!c.breaks.some(b=>b.id===e.id)) c.breaks.push({id:e.id,at:e.fall});
     }

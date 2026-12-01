@@ -174,3 +174,36 @@ test("a private room honors explicit cabin choice, late join space, and post-bre
     removePlayer(g,late.id);
   }
 });
+
+test("in the cycle each wave goes for the most crowded bay, so nobody can camp", async () => {
+  const { newGame, addPlayer, startRound, stepGame, stackCycleDeck, STEP } = await import("../src/sim.js");
+  const { cabinPanelAt, CABIN_PANELS } = await import("../src/cabin.js");
+  const g = newGame("", 64, "classic");
+  for (const id of ["a", "b", "c"]) addPlayer(g, id, id);
+  stackCycleDeck(g, ["flight-cabin"]);
+  startRound(g, "a");
+  for (let i = 0; i < 100000 && g.phase !== "impact"; i++) {
+    if (g.remaining > STEP * 2) g.elapsed = Math.max(g.elapsed, g.duration - STEP * 2);
+    stepGame(g, new Map());
+  }
+  // Everyone crowds one middle bay that can drop without splitting the cabin.
+  const target = CABIN_PANELS.find((p) => p.row === 2 && p.col === 0);
+  const crowd = () => { for (const p of g.players) Object.assign(p, { x: target.x, z: target.z, y: 12, vx: 0, vz: 0, hp: 1e6, grace: 99, alive: true }); };
+  let first = null;
+  for (let i = 0; i < 20 / STEP && !first; i++) {
+    crowd();
+    stepGame(g, new Map());
+    first = g.cabin.warnings[0]?.id ?? null;
+  }
+  assert.equal(first, target.id, "the crowded bay is warned first");
+  // Then the crowd moves; the next wave follows them.
+  const other = CABIN_PANELS.find((p) => p.row === 4 && p.col === 1);
+  let next = null;
+  for (let i = 0; i < 30 / STEP && next == null; i++) {
+    for (const p of g.players) Object.assign(p, { x: other.x, z: other.z, y: 12, vx: 0, vz: 0, hp: 1e6, grace: 99, alive: true });
+    stepGame(g, new Map());
+    next = g.cabin.warnings.find((w) => w.id !== first)?.id ?? null;
+  }
+  assert.equal(next, other.id);
+  assert.equal(cabinPanelAt(other.x, other.z), other.id);
+});

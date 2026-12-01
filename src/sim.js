@@ -321,7 +321,7 @@ function arrive(game) {
   game.pressure = cycle ? roundBase(game.stage) : null;
   // Breakup times are scheduled on the cabin's own clock, which runs faster as pressure rises.
   if (cycle && game.cabin)
-    game.cabin = newCabin(warpedTime(CLASSIC_IMPACT_SECONDS, CLASSIC_IMPACT_SECONDS, game.stage), freshSeed());
+    game.cabin = newCabin(warpedTime(CLASSIC_IMPACT_SECONDS, CLASSIC_IMPACT_SECONDS, game.stage), freshSeed(), true);
   respawnTeam(game);
   resetItems(game);
   enterPhase(game, "unknown", UNKNOWN_SECONDS);
