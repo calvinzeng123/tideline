@@ -581,6 +581,16 @@ function constrainHorizontal(game, p, nx, nz) {
   if (game.rubble?.length && !lostAt(game, p.x, p.z)) resolveRubble(game, p);
 }
 
+export const SHELTER_RELIEF = 0.6;
+export function shelteredIndoors(game, map, p) {
+  const house = map.buildingAt?.(p.x, p.z, game.destroyed);
+  if (!house) return false;
+  const roof = map.ceilingHeight
+    ? map.ceilingHeight(p.x, p.z, p.y, game.destroyed)
+    : map.roofHeight(p.x, p.z, game.destroyed);
+  return roof != null && p.y < roof - 0.18;
+}
+
 function movePlayer(
   game,
   p,
@@ -686,16 +696,11 @@ function movePlayer(
     p.grounded = false;
     p.jumpBuffer = p.coyote = 0;
   }
+  const hpBefore = p.hp;
   const stormLift = game.flight || unsupported
     ? 0
     : weatherForces(game, map, p, wet, ground, dt, strikePulse);
   let cause = game.disaster;
-  // A risen sea is cold open water: treading it wears a responder down; wading is safe.
-  if (!game.flight && !unsupported && game.disaster !== "tsunami" && game.hazard.seaRise > 0 &&
-      wet > 0.55 && p.grace <= 0 && p.hp > 0 && game.phase === "impact") {
-    p.hp -= 10 * dt;
-    if (p.hp <= 0) cause = "flood";
-  }
   if (!unsupported && secondary && p.hp > 0) {
     weatherForces(secondary, map, p, 0, ground, dt, secondaryPulse);
     if (p.hp <= 0) cause = secondary.disaster;
@@ -704,6 +709,15 @@ function movePlayer(
     const before = p.hp;
     collidePlayer(game, p);
     if (before > 0 && p.hp <= 0) cause = "debris";
+  }
+  // An intact roof overhead takes most of the weather and debris: hiding indoors buys time.
+  if (game.cycle && !game.flight && !unsupported && p.hp < hpBefore && shelteredIndoors(game, map, p))
+    p.hp = hpBefore - (hpBefore - p.hp) * (1 - SHELTER_RELIEF);
+  // A risen sea is cold open water: treading it wears a responder down; wading is safe.
+  if (!game.flight && !unsupported && game.disaster !== "tsunami" && game.hazard.seaRise > 0 &&
+      wet > 0.55 && p.grace <= 0 && p.hp > 0 && game.phase === "impact") {
+    p.hp -= 10 * dt;
+    if (p.hp <= 0) cause = "flood";
   }
   if (!game.flight && !unsupported) contactCargo(game, p);
   const beforeContact = p.hp;
@@ -898,14 +912,14 @@ function advancePhase(game) {
   enterPhase(game, "recovery", RECOVERY_SECONDS);
 }
 
-// A round of the cycle is over once nobody, or only one of several entrants, is still standing.
+// A round of the cycle ends early only once nobody is still standing; a last survivor plays on.
 function cycleDecided(game) {
   const roster = campaigns.get(game).roster;
   if (!roster.length) return false;
   const standing = game.players.filter(
     (p) => p.alive && p.space === "field" && !p.spectating && roster.includes(p.id),
   ).length;
-  return standing === 0 || (roster.length > 1 && standing === 1);
+  return standing === 0;
 }
 
 // Machines keep their choreography but run on a faster clock, hit harder, and the

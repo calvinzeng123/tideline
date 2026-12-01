@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { newGame, addPlayer, startRound, stepGame, stackCycleDeck, STEP } from "../src/sim.js";
 import { waterHeightAt } from "../src/disasters.js";
 import { lostAt } from "../src/ground-collapse.js";
-import { seaRiseFor } from "../src/map-pressure.js";
+import { seaRiseFor, scheduledCollapses } from "../src/map-pressure.js";
 
 function toImpact(card, seed = 31) {
   const g = newGame("", seed, "classic");
@@ -127,4 +127,28 @@ test("buildings fail one after another as pressure builds, not all at once", () 
   assert.ok(late > mid, `${mid} -> ${late}`);
   const standing = g.map.buildings.filter((b) => !g.destroyed[b.id] && g.map.parts.some((q) => q.buildingId === b.id && !g.destroyed[q.id]));
   assert.ok(standing.length > 0, "some buildings still stand");
+});
+
+import { shelteredIndoors } from "../src/sim.js";
+test("an occupied building holds out until the last seconds; indoors counts as shelter", () => {
+  const { g, p } = toImpact("hail", 52);
+  const house = g.map.buildings.find((b) => !b.hero && g.map.buildingAt(b.x, b.z, g.destroyed) === b && g.map.parts.some((q) => q.buildingId === b.id));
+  assert.ok(house, "a plain house");
+  const spot = { x: house.x, z: house.z, y: g.map.walkHeight?.(house.x, house.z, house.floor ?? 0, g.destroyed) ?? g.map.groundHeight(house.x, house.z) };
+  Object.assign(p, spot);
+  assert.equal(shelteredIndoors(g, g.map, p), true);
+  const outside = { ...p, x: house.x + house.w * 3, z: house.z + house.d * 3 };
+  if (!g.map.buildingAt(outside.x, outside.z, g.destroyed)) assert.equal(shelteredIndoors(g, g.map, outside), false);
+  // From mid-round to just before 85% pressure, when storm cells may go for occupied roofs.
+  g.elapsed = 18;
+  for (let i = 0; i < 9 / STEP && g.phase === "impact"; i++) {
+    Object.assign(p, spot, { hp: 1e9, vx: 0, vz: 0 });
+    g.sinkholes = [];
+    stepGame(g, new Map());
+  }
+  assert.ok(g.remaining > 8);
+  const picked = scheduledCollapses(g);
+  assert.ok(!picked.has(house.id), "the sheltering house is not scheduled to fall");
+  assert.ok(picked.size > 0, "other buildings were scheduled");
+  assert.ok(Object.keys(g.destroyed).length > 0, "other buildings did fail");
 });

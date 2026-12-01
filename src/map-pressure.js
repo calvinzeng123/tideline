@@ -31,6 +31,11 @@ function memoryOf(game) {
   return mem;
 }
 
+// Buildings the collapse sequence has picked this round (for tests and tools).
+export function scheduledCollapses(game) {
+  return new Set(memories.get(game)?.chosen ?? []);
+}
+
 export function livingMapActive(game) {
   return Boolean(game.cycle && game.phase === "impact" && !game.flight && !game.groundPlan && DISASTERS.includes(game.disaster));
 }
@@ -92,8 +97,11 @@ function failBuildings(game, mem, P) {
   const map = game.map;
   const people = responders(game);
   const finale = game.remaining <= 12;
+  // Occupied buildings hold out until the last seconds: sheltering indoors buys time.
+  const occupied = new Set(people.map((p) => map.buildingAt?.(p.x, p.z, game.destroyed)?.id).filter(Boolean));
+  const lastStand = game.remaining <= 8;
   const candidates = (map.buildings ?? [])
-    .filter((b) => !mem.chosen.has(b.id) && !game.destroyed[b.id] && (finale || !b.hero))
+    .filter((b) => !mem.chosen.has(b.id) && !game.destroyed[b.id] && (finale || !b.hero) && (lastStand || !occupied.has(b.id)))
     .map((b) => ({ b, parts: (map.parts ?? []).filter((q) => q.buildingId === b.id && !game.destroyed[q.id]) }))
     .filter((c) => c.parts.length)
     .map((c) => ({ ...c, near: Math.min(Infinity, ...people.map((p) => Math.hypot(p.x - c.b.x, p.z - c.b.z))) }))

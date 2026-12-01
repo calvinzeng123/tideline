@@ -1,5 +1,6 @@
 import { machineTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
+import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
 import { CABIN_ID, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
@@ -980,6 +981,16 @@ function showIslandOutcome(next) {
   if (mine && read("last-win", "") !== outcomeKey) {
     save("last-win", outcomeKey);
     save("career-wins", String((Number(read("career-wins", "0")) || 0) + 1));
+  }
+  // Points for this round, paid once per round and shown with the outcome.
+  if (next.cycle !== false && report.round != null) {
+    const out = (report.knockouts || []).find((k) => k.id === session.id);
+    const entered = mine || Boolean(out);
+    const points = entered ? pointsForRound({ survived: mine, stage: report.stage, survivors: names.length, total: report.total, elapsed: out?.elapsed }) : 0;
+    const wallet = loadWallet();
+    creditRound(wallet, outcomeKey, points);
+    saveWallet(wallet);
+    $("#outcome-points").textContent = points ? "+" + points + " 积分　·　共 " + wallet.points : "";
   }
 }
 function causeText(cause) {

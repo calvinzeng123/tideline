@@ -2248,3 +2248,10 @@ dialog.editing-touch.placing-touch {
   .curve-steps li.final { border-bottom: 0; }
   .hero-actions { flex-wrap: wrap; }
 }
+#outcome-points {
+  margin-top: 6px;
+  font: 700 15px var(--body);
+  color: var(--lime);
+  letter-spacing: 0.06em;
+}
+#outcome-points:empty { display: none; }

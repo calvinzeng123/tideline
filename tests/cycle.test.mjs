@@ -161,7 +161,7 @@ test("classic rooms keep cycling random rounds with rising pressure and stage co
   assert.equal(new Set(seen).size, 3);
 });
 
-test("a round ends at once when every entrant is out, and when one of several remains", () => {
+test("a round ends early only when every entrant is out; a last survivor plays on to the bell", () => {
   const solo = newGame("", 5, "classic");
   addPlayer(solo, "a", "甲");
   startRound(solo, "a");
@@ -182,7 +182,10 @@ test("a round ends at once when every entrant is out, and when one of several re
   advanceTo(duo, "impact");
   duo.players[0].hp = 1e6;
   duo.players[1].alive = false;
-  for (let i = 0; i < 2.6 / STEP; i++) stepGame(duo, new Map());
+  for (let i = 0; i < 4 / STEP; i++) stepGame(duo, new Map());
+  assert.equal(duo.phase, "impact", "the last survivor keeps playing");
+  duo.elapsed = duo.duration - STEP / 2;
+  stepGame(duo, new Map());
   assert.equal(duo.phase, "intermission");
   assert.deepEqual(duo.lastOutcome.survivors, ["a"]);
 });

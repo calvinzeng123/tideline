@@ -39,7 +39,9 @@ function makeEvent(game, map, player, index, cycle, start = firstWarning + cycle
   }
   const house=map.buildingAt?.(x,z,game.destroyed);
   let targetPart=null, best=Infinity;
-  if (house?.parts && ["hail","tornado","landslide","quake"].includes(kind)) {
+  // In the cycle a cell only goes for the roof over your head near the end: shelter buys time.
+  const spareShelter = Number.isFinite(game.pressure) && game.pressure < 0.85;
+  if (house?.parts && !spareShelter && ["hail","tornado","landslide","quake"].includes(kind)) {
     for (const part of (house.structuralParts ?? map.parts ?? [])) {
       if (part.buildingId!==house.id || game.destroyed[part.id]) continue;
       if (kind==="hail" ? part.role!=="roof" : kind==="quake" ? part.role!=="support" : part.role!=="wall") continue;
