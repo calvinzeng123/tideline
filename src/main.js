@@ -2,6 +2,8 @@ import { machineTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
 import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
 import { itemById } from "./items.js";
+import { shopHtml, shopAction, currentLoadout } from "./shop.js";
+import { spendItem } from "./wallet.js";
 import { CABIN_ID, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
@@ -222,6 +224,7 @@ $("#pool").innerHTML = poolGroups
   .join("");
 drawIcons();
 updateSoundButton();
+updatePointsBadge();
 
 let releasePortrait, drawAtlas;
 function clearPortrait() {
@@ -622,6 +625,7 @@ function processState(next) {
   if (!session || !next) return;
   state = next;
   const own = next.players.find((p) => p.id === session.id);
+  settleItemUse(next, own);
   // Once a knocked-out responder reaches the outpost gallery, cut to the live field.
   const outKey = own?.spectating && own.elimination && next.mapKind === "field" ? next.round + "/" + own.elimination.elapsed : "";
   if (outKey && outKey !== autoFollowed && spectator(next)) {
@@ -783,6 +787,7 @@ async function connect(mode, code = "", practice = null, practiceForm = "variant
         practice,
         practiceForm,
         bots: mode==="solo" && read("bots","off")==="on",
+        loadout: currentLoadout(),
 
         onState: (next) => {
           if (ticket === connection) processState(next);
@@ -1436,6 +1441,29 @@ function atlas() {
   drawAtlas(local, subject.id, input.view.yaw);
   updateMapLegend(local, subject.id !== session.id);
 }
+let shopTab = "skins";
+function openShop(tab = shopTab) {
+  shopTab = tab;
+  const scroll = body.querySelector(".shop-grid")?.closest(".modal-body, dialog")?.scrollTop;
+  show("积分商店", "SHOP", shopHtml(tab), "shop");
+  updatePointsBadge();
+}
+function updatePointsBadge() {
+  const badge = $("#points-badge");
+  if (badge) badge.textContent = loadWallet().points + " 积分";
+}
+// When the room reports this round's item used, take one out of the inventory.
+function settleItemUse(next, own) {
+  if (!own?.itemUsed || !own.item) return;
+  const key = "item-used:" + [session.id, next.safeSeed ?? next.seed, next.round].join("/");
+  if (read(key, "") === "1") return;
+  save(key, "1");
+  const wallet = loadWallet();
+  if (spendItem(wallet, own.item)) {
+    saveWallet(wallet);
+    if (!wallet.item) session?.setLoadout?.({ item: null });
+  }
+}
 function gameMenu() {
   if (!session || !world || document.querySelector("#game").hidden) return;
   if (modal.open) {
@@ -1455,7 +1483,7 @@ function gameMenu() {
       : "") +
       "<p>" + (tips.length ? tips.join("</p><p>") : local.mapKind === "safe"
         ? "安全岛可以自由活动。" : "先观察周围的入口、高地和空地。") +
-      '</p><div class="modal-actions"><button class="button primary" data-action="dismiss">继续行动</button><button class="button secondary" data-action="touch-layout">自定义触控布局</button><button class="button secondary" data-action="settings">设置</button><button class="button secondary" data-action="leave">返回大厅</button></div>',
+      '</p><div class="modal-actions"><button class="button primary" data-action="dismiss">继续行动</button><button class="button secondary" data-action="shop">积分商店</button><button class="button secondary" data-action="touch-layout">自定义触控布局</button><button class="button secondary" data-action="settings">设置</button><button class="button secondary" data-action="leave">返回大厅</button></div>',
     "menu",
   );
 }
@@ -1513,6 +1541,18 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "playlists": showPlaylists(); break;
+    case "shop": openShop(); break;
+    case "shop-tab": openShop(e.target.closest("[data-id]").dataset.id); break;
+    case "shop-buy-skin":
+    case "shop-wear":
+    case "shop-buy-item":
+    case "shop-carry": {
+      const changed = shopAction(action, e.target.closest("[data-id]")?.dataset.id || "");
+      if (changed) session?.setLoadout?.(changed);
+      openShop(shopTab);
+      updatePointsBadge();
+      break;
+    }
     case "select-mission": showPlaylists(e.target.closest("[data-id]").dataset.id); break;
     case "launch-mission":
       connect("solo","",selectedGame===FAULT_COLLAPSE?"quake":selectedGame,selectedGame===FAULT_COLLAPSE?"collapse":"standard");
