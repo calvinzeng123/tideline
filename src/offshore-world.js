@@ -297,7 +297,7 @@ export function createOffshoreWorld(scene,localMap,loader){
       const center = otherCenter(localMap);
       root.position.set(center.x,0,center.z);root.scale.setScalar(center.scale);
       root.rotation.y=Math.PI+seaward(localMap)-seaward(remote);
-      const scan=loader.load("/materials/"+islandThemes[remote.id].bed+".webp");
+      const scan=loader.load("/materials/"+islandThemes[remote.region ?? remote.id].bed+".webp");
       scan.colorSpace=T.SRGBColorSpace;scan.wrapS=scan.wrapT=T.RepeatWrapping;scan.repeat.set(remote.radius*.23,remote.radius*.23);
       const surface=new T.MeshLambertMaterial({map:scan,vertexColors:true});
       surface.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>","vec3 sampleSoil=texture2D(map,vMapUv).rgb; diffuseColor.rgb*=.58+sampleSoil*1.58;");};

@@ -24,6 +24,7 @@ import {
   heroFloor,
 } from "./landmark-layout.js";
 import { districts, FIELD_IDS, propTypes } from "./districts.js";
+import { REGIONS, regionFor } from "./regions.js";
 export const MAP_RADIUS = 132;
 export const SURVEYED_SEEDS = 4096;
 export const smooth = (a, b, v) => {
@@ -79,7 +80,9 @@ function spatialGrid(items, extent, cell = 12) {
 }
 function generate(seed, safe) {
   const id = safe ? "safe" : FIELD_IDS[seed % FIELD_IDS.length],
-    profile = districts[id],
+    regionId = safe ? null : regionFor(seed, id, SURVEYED_SEEDS),
+    region = regionId ? REGIONS[regionId] : null,
+    profile = region ? { ...districts[id], ...region.profile, name: region.name } : districts[id],
     radius = profile.radius;
   const random = randomSource(seed ^ (safe ? 182679 : 6879123)),
     range = (a, b) => a + random() * (b - a);
@@ -200,6 +203,22 @@ function generate(seed, safe) {
     if (id === "oldtown") h += 5.0 * smooth(6, 65, Z) - 2.8 * Math.exp(-((X - streamX(Z)) ** 2) / 340);
     if (id === "tramway") h = 3.15 + .39 * long + 3.6 * smooth(21, 62, Math.abs(X)) + 2.2 * h1;
     if (id === "safe") h = 2.9 + 0.62 * long + 3.2 * h1;
+    // New regions reshape their base region's land.
+    if (regionId === "lagoon") {
+      const channel = Math.abs(Z - 22 * Math.sin(X * 0.036 + tide) - 30);
+      h += -1.9 - 3.1 * Math.exp(-((channel / 6.5) ** 2)) - 0.9 * Math.sin(X * 0.07 + Z * 0.05 + phi);
+    }
+    if (regionId === "volcano") {
+      const d = Math.hypot(x - farHill.x, z - farHill.z);
+      h += 17 * Math.max(0, 1 - d / 40) ** 1.5 - 5.5 * Math.exp(-((d / 6.5) ** 2));
+    }
+    if (regionId === "snowfield")
+      h += 3.4 * Math.abs(Math.sin(X * 0.052 + phi)) + 2.2 * Math.abs(Math.cos(Z * 0.047 + tide)) + 3 * h1;
+    if (regionId === "oasis") {
+      const crest = Math.sin(X * 0.105 + 0.7 * Math.sin(Z * 0.043 + tide));
+      const pool = Math.hypot(x + farHill.x * 0.55, z + farHill.z * 0.55);
+      h += 1.9 * crest * crest - 3.4 * Math.exp(-((pool / 13) ** 2));
+    }
     // Keep the start village walkable, even where the surrounding island has a steep coast.
     const core =
       1 -
@@ -538,7 +557,7 @@ function generate(seed, safe) {
           ? "loft"
           : "workshop";
     const houseLabel =
-      i === 0 ? hero.name : profile.houses[(i - 1) % profile.houses.length];
+      i === 0 ? region?.hero ?? hero.name : profile.houses[(i - 1) % profile.houses.length];
     const b = house(
       location,
       wide,
@@ -1589,6 +1608,7 @@ function generate(seed, safe) {
   return freeze({
     seed,
     id,
+    region: regionId,
     name: profile.name,
     radius,
     mapKind: safe ? "safe" : "field",

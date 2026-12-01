@@ -305,7 +305,7 @@ function createActors(scene, camera, map, canvas) {
 export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "field", fractured = false, flight = null } = {}) {
   if (flight) return createAirWorld(canvas, seed, quality, flight);
   const map = getMap(seed,mapKind),
-    theme = islandThemes[map.id];
+    theme = islandThemes[map.region ?? map.id];
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,

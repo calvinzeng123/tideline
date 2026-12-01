@@ -162,3 +162,11 @@ Object.assign(islandThemes, {
     grass: 2850,
   }),
 });
+
+// New regions (see regions.js): their own ground and light over a base material set.
+Object.assign(islandThemes, {
+  lagoon: region("dunes", null, { density: 0.0042, fog: 0xbcd5dc, sun: 0xfff0d6, sunPos: [-60, 55, 30], soilTint: [1.16, 1.15, 1.08], pathTint: [0.92, 0.9, 0.84], grass: 380, stone: 0xd8d0c0, surf: [0.03, 0.22, 0.25] }),
+  volcano: region("basalt", null, { density: 0.0058, fog: 0x87796f, sun: 0xffbe8f, sunPos: [42, 38, -55], soilTint: [0.58, 0.56, 0.56], pathTint: [0.66, 0.62, 0.6], grass: 110, stone: 0x45413f }),
+  snowfield: region("cape", null, { density: 0.0064, fog: 0xd2dce3, sun: 0xf3f7ff, hemi: 0xebf3ff, soil: 0xd9dee3, sunPos: [-48, 40, -50], soilTint: [1.6, 1.66, 1.76], pathTint: [1.3, 1.33, 1.38], grass: 0, pines: 170, stone: 0xc6ced5 }),
+  oasis: region("dunes", null, { density: 0.0052, fog: 0xd5b891, sun: 0xffc488, sunPos: [55, 44, -36], soilTint: [1.2, 0.98, 0.78], pathTint: [1.05, 0.92, 0.76], grass: 260 }),
+});
