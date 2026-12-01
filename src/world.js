@@ -10,6 +10,7 @@ import { groundEffects } from "./ground-effects.js";
 import { failureAt } from "./ground-collapse.js";
 import * as THREE from "three";
 import { createHorizon } from "./horizon.js";
+import { moodFor } from "./moods.js";
 import { hazardFor } from "./hazard-view.js";
 import { waterHeightAt, smokeDensityAt, wildfireExposureAt } from "./disasters.js";
 import { createSubmergedView } from "./submerged.js";
@@ -158,11 +159,13 @@ function createActors(scene, camera, map, canvas) {
       else a.root.position.lerp(desired, alpha);
       const speed = Math.hypot(p.vx || 0, p.vz || 0),
         yaw = p.yaw ?? Math.PI;
-      a.root.rotation.y +=
-        Math.atan2(
-          Math.sin(yaw - a.root.rotation.y),
-          Math.cos(yaw - a.root.rotation.y),
-        ) * Math.min(1, step * 17);
+      // Ease toward the heading with a capped turning speed so reversals swing round.
+      const turn = Math.atan2(
+        Math.sin(yaw - a.root.rotation.y),
+        Math.cos(yaw - a.root.rotation.y),
+      );
+      const limit = 10.5 * step;
+      a.root.rotation.y += Math.max(-limit, Math.min(limit, turn * Math.min(1, step * 11)));
       a.update(step, p, speed);
       a.label.visible = p.id !== selfId;
       if (a.label.visible) {
@@ -310,7 +313,8 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = theme.exposure;
+  const mood = moodFor(map.seed, map.mapKind);
+  renderer.toneMappingExposure = theme.exposure * mood.exposure;
   const scene = new THREE.Scene(),
     camera = new THREE.PerspectiveCamera(63, 1, 0.105, 1200);
   scene.fog = new THREE.FogExp2(theme.fog, theme.density);
@@ -393,7 +397,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
   }
   const detail = createDetailTextures(maps, baseReady, channels);
   let disposed = false;
-  const horizon=createHorizon(scene,map,loader);
+  const horizon=createHorizon(scene,map,loader,mood);
   const hemi = new THREE.HemisphereLight(theme.hemi, theme.soil, 1.65);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(theme.sun, 2.06);
@@ -426,6 +430,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
   const sunlight=new THREE.Vector3(),skyAir=new THREE.Color();
   const lightAnchor=new THREE.Vector3(),fogColor=new THREE.Color();
   const regionalSun=new THREE.Color(theme.sun);
+  if (mood.sun != null) regionalSun.lerp(new THREE.Color(mood.sun), 0.8);
   const indoorLight=new THREE.PointLight(0xffdeae,0,12,2);
   scene.add(indoorLight);
   let skyBlend=0,lastShadow=-1,roll=0;
@@ -544,21 +549,21 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     const wet=["tsunami","tornado","lightning","hail"].some(kind=>hazardFor(state,kind));
     const obscured=state.phase==="impact"&&hazardFor(state,"wildfire");
     const darken=wet?(state.phase==="impact"?.70+.24*strength:.20+.32*strength):obscured?.29:0;
-    skyBlend=THREE.MathUtils.damp(skyBlend,darken,1.8,step);
+    skyBlend=THREE.MathUtils.damp(skyBlend,Math.max(darken,mood.storm||0),1.8,step);
     horizon.update(camera,skyBlend);
     // The solar arc is seeded per visit and advances modestly over a round.
     // Snap the shadow anchor so a camera crossing a hillside never outruns its shadows.
     const solarAngle=horizon.angle*.34+((map.seed>>>16)%9)*.14 + Math.sin(time*.009)*.09;
-    sunlight.set(-Math.sin(solarAngle)*.78, .75+((map.seed>>>8)%5)*.07, Math.cos(solarAngle)*.90).normalize();
+    sunlight.set(-Math.sin(solarAngle)*.78, mood.sunY ?? .75+((map.seed>>>8)%5)*.07, Math.cos(solarAngle)*.90).normalize();
     lightAnchor.set(Math.round(camera.position.x/2)*2,Math.round(camera.position.y/2)*2,Math.round(camera.position.z/2)*2);
     sun.target.position.copy(lightAnchor);
     sun.position.copy(lightAnchor).addScaledVector(sunlight,70);
     sun.color.copy(regionalSun).lerp(fogColor.setHex(0xdbe6ea),skyBlend*.76);
-    sun.intensity=(3.1-1.66*skyBlend);
-    hemi.intensity=1.04+.34*skyBlend;
-    skyAir.setHex(obscured?0x99988a:0x91a6ac).lerp(fogColor.setHex(0x809399),skyBlend);
+    sun.intensity=(3.1-1.66*skyBlend)*mood.sunGain;
+    hemi.intensity=(1.04+.34*skyBlend)*mood.hemi;
+    skyAir.setHex(obscured?0x99988a:mood.fog ?? 0x91a6ac).lerp(fogColor.setHex(0x809399),skyBlend*(mood.storm?.6:1));
     scene.fog.color.copy(skyAir);
-    scene.fog.density=theme.density*(.47+.25*skyBlend);
+    scene.fog.density=theme.density*(.47+.25*skyBlend)*mood.density;
     if (obscured?.fire?.smokeReach) {
       const {x,y,z} = camera.position;
       const column = smokeDensityAt(obscured.fire, x, z);

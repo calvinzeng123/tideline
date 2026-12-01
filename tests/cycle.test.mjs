@@ -183,3 +183,52 @@ test("a round ends at once when every entrant is out, and when one of several re
   assert.equal(duo.phase, "intermission");
   assert.deepEqual(duo.lastOutcome.survivors, ["a"]);
 });
+
+test("players publish their walking intent separately from being pushed", () => {
+  const g = newGame("", 21, "expedition");
+  const p = addPlayer(g, "a", "甲");
+  assert.equal(p.intent, 0);
+  stepGame(g, new Map([["a", { x: 1, z: 0 }]]));
+  assert.ok(Math.abs(p.intent - 4.5) < 0.01);
+  stepGame(g, new Map([["a", { x: 0.5, z: 0, sprint: true }]]));
+  assert.ok(Math.abs(p.intent - 3.1) < 0.01);
+  p.vx = 8;
+  stepGame(g, new Map());
+  assert.equal(p.intent, 0);
+  assert.ok(Math.hypot(p.vx, p.vz) > 1);
+});
+
+import { moodFor, MOOD_IDS } from "../src/moods.js";
+test("each island visit gets a stable, varied time of day; the outpost stays at noon", () => {
+  const seen = new Set();
+  for (let seed = 0; seed < 200; seed++) {
+    assert.equal(moodFor(seed).id, moodFor(seed).id);
+    seen.add(moodFor(seed).id);
+  }
+  assert.deepEqual([...seen].sort(), [...MOOD_IDS].sort());
+  assert.equal(moodFor(5, "safe").id, "noon");
+  const sameTheme = new Set([12, 24, 36, 48, 60, 72].map((s) => moodFor(s).id));
+  assert.ok(sameTheme.size >= 3);
+});
+
+import { getMap, SURVEYED_SEEDS } from "../src/terrain.js";
+test("random visits turn each region's landform; spawns stay walkable and landmarks still fit", () => {
+  const facing = new Set();
+  for (let k = 0; k < 6; k++) {
+    // Same region (seed % 12), different visit seeds.
+    const seed = SURVEYED_SEEDS * 12 + 1 + k * 12 * 977;
+    const m = getMap(seed, "field");
+    assert.equal(m.id, getMap(1, "field").id);
+    const s = m.SPAWN;
+    assert.ok(m.groundHeight(s.x, s.z) > 1.5);
+    assert.ok(m.landmark && m.buildings.some((b) => b.hero));
+    let best = -Infinity, dir = 0;
+    for (let a = 0; a < 16; a++) {
+      const t = (a / 16) * Math.PI * 2;
+      const h = m.groundHeight(Math.sin(t) * 95, Math.cos(t) * 95);
+      if (h > best) { best = h; dir = a; }
+    }
+    facing.add(dir);
+  }
+  assert.ok(facing.size >= 3, "high ground faces " + [...facing]);
+});

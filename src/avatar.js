@@ -5,6 +5,11 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 
 const vestColors = [null, 0x72c7ba, 0xeab13b, 0xcb5256];
+// Ground distance covered by one full cycle of each clip (measured from the stance foot)
+// and the run clip's offset so both clips plant the left foot at the same phase.
+const WALK_STRIDE = 1.31,
+  RUN_STRIDE = 2.77,
+  RUN_PHASE_OFFSET = 0.045;
 let rescuerAsset;
 
 function stationaryMotion(walk) {
@@ -137,11 +142,22 @@ export function createRescuer(slot = 0) {
   let model,
     mixer,
     actions,
-    state,
     removed = false,
     fall = 0,
-    landing = 0,
-    brace = 0;
+    brace = 0,
+    // Gait: smoothed ground speed, a shared step phase and blend weights.
+    gait = 0,
+    phase = (slot * 0.29) % 1,
+    acceleration = 0,
+    // Turning and posture.
+    lastYaw = null,
+    turnRate = 0,
+    // Jump: airborne amount, takeoff kick and landing compression.
+    air = 0,
+    takeoff = 0,
+    compress = 0,
+    wasAirborne = false,
+    lastVy = 0;
   const poseBones = [], hands = [];
   const target = new THREE.Vector3(), wrist = new THREE.Vector3(), localTarget = new THREE.Vector3();
   const aimRotation = new THREE.Quaternion(), identity = new THREE.Quaternion();
@@ -222,9 +238,12 @@ export function createRescuer(slot = 0) {
       actions = Object.fromEntries(
         asset.animations.map((clip) => [clip.name, mixer.clipAction(clip)]),
       );
-      state = "idle";
-      actions.idle.play();
+      // All three clips run together; walk and run are posed from one step phase.
+      for (const name of ["idle", "walk", "run"]) actions[name].play();
+      actions.walk.timeScale = actions.run.timeScale = 0;
       actions.idle.time = slot * 0.39;
+      actions.walk.setEffectiveWeight(0);
+      actions.run.setEffectiveWeight(0);
       mixer.update(0);
       for (const { bone, original } of poseBones)
         original.copy(bone.quaternion);
@@ -233,37 +252,65 @@ export function createRescuer(slot = 0) {
 
   function update(dt, player, speed) {
     if (!mixer) return;
+    const M = THREE.MathUtils;
     const down = player.alive === false;
-    const airborne = player.grounded === false;
-    const next =
-      down || speed < 0.25 ? "idle" : speed > 5.0 ? "run" : "walk";
-    if (state !== next) {
-      actions[state].fadeOut(0.18);
-      actions[next].reset().fadeIn(0.18).play();
-      state = next;
-    }
-    if (state === "walk")
-      actions.walk.timeScale = THREE.MathUtils.clamp(speed / 3.3, 0.72, 1.43);
-    if (state === "run")
-      actions.run.timeScale = THREE.MathUtils.clamp(speed / 5.5, 0.85, 1.22);
+    const airborne = player.grounded === false && !down;
+    const vy = player.vy || 0;
+    // Pace steps by the gait the player asks for: a gust or current alone never walks.
+    const intent = Number.isFinite(player.intent) ? player.intent : speed;
+    const wanted = down ? 0 : Math.min(speed, intent * 1.05);
+    const before = gait;
+    gait = M.damp(gait, wanted, wanted > gait ? 6.5 : 9, dt);
+    acceleration = M.damp(acceleration, (gait - before) / Math.max(dt, 1e-4), 8, dt);
+    const moving = M.smoothstep(gait, 0.15, 0.9);
+    const running = M.smoothstep(gait, 1.8, 3.2);
+    const stride = M.lerp(WALK_STRIDE, RUN_STRIDE, running);
+    if (!airborne) phase = (phase + (dt * gait) / stride) % 1;
+    actions.idle.setEffectiveWeight(1 - moving);
+    actions.walk.setEffectiveWeight(moving * (1 - running));
+    actions.run.setEffectiveWeight(moving * running);
+    actions.walk.time = phase * actions.walk.getClip().duration;
+    actions.run.time = ((phase + RUN_PHASE_OFFSET) % 1) * actions.run.getClip().duration;
+
     // Restore the unmodified pose before the mixer advances. Constant animation tracks
     // may skip writes, so applying successive additive offsets would otherwise accumulate.
     for (const { bone, original } of poseBones) bone.quaternion.copy(original);
     for(const {joints} of hands) for(const {bone,original} of joints) bone.quaternion.copy(original);
-    mixer.update(dt * (airborne ? .67 : 1));
+    mixer.update(dt);
     for(const {joints} of hands) for(const entry of joints) entry.original.copy(entry.bone.quaternion);
     const handle=player.holdPanel!=null && !down ? cabinHandlePoint(player.holdPanel) : null;
-    brace=THREE.MathUtils.damp(brace,handle?1:0,14,dt);
-    // Lower the body onto its back without rotating the collision capsule or the nameplate.
-    fall = THREE.MathUtils.damp(fall, down ? 1 : 0, down ? 5.5 : 7, dt);
-    landing = THREE.MathUtils.damp(landing, airborne && !down ? 1 : 0, 12, dt);
-    const ascent = THREE.MathUtils.clamp((player.vy || 0) / 5.5, -1, 1);
-    const tumble = airborne ? THREE.MathUtils.clamp(Math.hypot(player.driftX||0, player.driftZ||0)/22, 0, 1) : 0;
-    body.rotation.set(-1.55 * fall + landing * (.09 + .12 * ascent - .42 * tumble), 0, .12 * fall + .22 * tumble);
-    body.position.y = 0.19 * fall - 0.025 * landing - .075*brace;
+    brace=M.damp(brace,handle?1:0,14,dt);
+    fall = M.damp(fall, down ? 1 : 0, down ? 5.5 : 7, dt);
+
+    // Jump phases: a straight-legged takeoff, a tuck that opens toward the ground, a landing squat.
+    if (airborne && !wasAirborne && vy > 1.5) takeoff = 1;
+    if (!airborne && wasAirborne) compress = Math.max(compress, M.clamp(-lastVy / 9, 0.25, 1));
+    wasAirborne = airborne;
+    lastVy = vy;
+    takeoff = M.damp(takeoff, 0, 9, dt);
+    compress = M.damp(compress, 0, 6.5, dt);
+    air = M.damp(air, airborne ? 1 : 0, 11, dt);
+    const rising = M.clamp(vy / 5, 0, 1);
+    const tuck = air * (0.45 + 0.55 * rising) * (1 - takeoff);
+
+    // Lean into turns and with acceleration. The root yaw is eased by the caller.
+    const yaw = root.rotation.y;
+    if (lastYaw != null && dt > 0) {
+      const delta = Math.atan2(Math.sin(yaw - lastYaw), Math.cos(yaw - lastYaw));
+      turnRate = M.damp(turnRate, delta / dt, 10, dt);
+    }
+    lastYaw = yaw;
+    const roll = down ? 0 : M.clamp(-turnRate * gait * 0.032, -0.24, 0.24);
+    const pitch = down ? 0 : M.clamp(acceleration * 0.03, -0.13, 0.13) + 0.07 * running * moving + 0.13 * compress;
+
+    const tumble = airborne ? M.clamp(Math.hypot(player.driftX||0, player.driftZ||0)/22, 0, 1) : 0;
+    body.rotation.set(-1.55 * fall + pitch - 0.42 * tumble * air, 0, 0.12 * fall + 0.22 * tumble + roll);
+    body.position.y = 0.19 * fall - 0.13 * compress - .075*brace;
+    // Leg flex: tuck in the air, squat on landing, straight at takeoff, braced on a rail.
+    const legs = tuck * 1.25 + compress * 1.35 - takeoff * 0.35 + 0.62 * brace;
     for (const { bone, downFlex, jumpFlex, original } of poseBones) {
       original.copy(bone.quaternion);
-      adjustment.setFromAxisAngle(basis, downFlex * fall + jumpFlex * (landing * (.70 + .40 * ascent) + .62*brace));
+      adjustment.setFromAxisAngle(basis, downFlex * fall + jumpFlex * legs);
       bone.quaternion.multiply(adjustment);
     }
     if(handle)reachRail(handle,brace);

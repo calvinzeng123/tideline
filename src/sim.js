@@ -172,6 +172,7 @@ function spawnPlayer(map, id, name, slot) {
     lost: false,
     jumpBuffer: 0,
     coyote: 0,
+    intent: 0,
   };
 }
 
@@ -623,6 +624,8 @@ function movePlayer(
       game.cabin.breaks.some(e=>e.id===p.holdPanel))) delete p.holdPanel;
   const gripAnchor = p.holdPanel!=null && game.cabin ? cabinHandlePoint(p.holdPanel) : null;
   const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet);
+  // The gait the player asks for. Views pace footsteps by it, so a push alone never walks.
+  p.intent = gripAnchor ? 0 : Math.round(Math.hypot(x, z) * speed * 100) / 100;
   const traction = wet > 0.4 ? 2.4 : p.grounded ? 9 : (x || z) ? 5.8 : 0.9,
     grip = 1 - Math.exp(-traction * dt);
   // External momentum decays separately so steering cannot instantly cancel a blow.

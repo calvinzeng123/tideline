@@ -25,6 +25,7 @@ import {
 } from "./landmark-layout.js";
 import { districts, FIELD_IDS, propTypes } from "./districts.js";
 export const MAP_RADIUS = 132;
+export const SURVEYED_SEEDS = 4096;
 export const smooth = (a, b, v) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -121,9 +122,22 @@ function generate(seed, safe) {
     Math.cos(phi + 0.8) * radius * 0.62,
   );
   const streamX = (z) => 48 + fault + 8 * Math.sin(z * 0.041 + tide);
+  // River-bound regions keep world orientation because their banks are placed in world space.
+  // Hand-picked practice and showcase fields (small seeds) keep their surveyed orientation;
+  // rounds of the cycle draw full 32-bit seeds and get a fresh one.
+  const macroTurns = !safe && seed >= SURVEYED_SEEDS && id !== "gorge" && id !== "oldtown";
+  const macroHash = Math.imul(seed ^ 0x2c1b3c6d, 2246822519) >>> 0;
+  const macroAngle = macroTurns ? (macroHash / 4294967296) * TAU : 0,
+    macroCos = Math.cos(macroAngle),
+    macroSin = Math.sin(macroAngle),
+    macroFlip = macroTurns && macroHash & 1 ? -1 : 1;
   function natural(x, z) {
-    const u = x / profile.width,
-      v = z / profile.depth;
+    // Regional landforms (coast ellipse, grades, bays, benches) are turned and sometimes
+    // mirrored per visit; the start village, ridge refuge and noise stay in world space.
+    const X = macroCos * x * macroFlip - macroSin * z,
+      Z = macroSin * x * macroFlip + macroCos * z;
+    const u = X / profile.width,
+      v = Z / profile.depth;
     const r =
       Math.hypot(u + 0.09 * v, v) +
       0.043 * Math.sin(z * 0.074 + x * 0.031 + tide) +
@@ -138,15 +152,15 @@ function generate(seed, safe) {
     let h = 3.45 + long + 4 * h1;
     if (id === "harbor")
       h +=
-        2.5 * Math.sin(x * 0.031 + phi) -
-        4.7 * smooth(32, 72, z) * Math.exp(-((x - 14) ** 2) / 680);
+        2.5 * Math.sin(X * 0.031 + phi) -
+        4.7 * smooth(32, 72, Z) * Math.exp(-((X - 14) ** 2) / 680);
     if (id === "farm")
       h +=
-        2.35 * Math.sin(x * 0.051 + z * 0.037 + tide) +
-        1.7 * Math.sin(z * 0.04 + phi) +
+        2.35 * Math.sin(X * 0.051 + Z * 0.037 + tide) +
+        1.7 * Math.sin(Z * 0.04 + phi) +
         4 * h1;
     if (id === "quarry") {
-      const bowl = Math.hypot(x - 35 * Math.sin(phi), z + 48);
+      const bowl = Math.hypot(X - 35 * Math.sin(phi), Z + 48);
       const bench = clamp((bowl - 9) / 9, 0, 5);
       h +=
         2.52 * (Math.floor(bench) + smooth(0.12, 0.91, bench % 1)) -
@@ -155,36 +169,36 @@ function generate(seed, safe) {
     }
     if (id === "freight")
       h +=
-        1.1 * Math.cos(z * 0.115 + tide) +
-        2.3 * smooth(19, 33, Math.abs(x)) +
+        1.1 * Math.cos(Z * 0.115 + tide) +
+        2.3 * smooth(19, 33, Math.abs(X)) +
         3 * h1;
     if (id === "research")
       h +=
-        2.8 * Math.sin(z * 0.038 + tide) +
-        2.0 * Math.cos(x * 0.042 + phi) +
+        2.8 * Math.sin(Z * 0.038 + tide) +
+        2.0 * Math.cos(X * 0.042 + phi) +
         6 * h1;
     if (id === "gorge") {
-      const wall = Math.abs(x - streamX(z));
+      const wall = Math.abs(X - streamX(Z));
       h +=
-        0.24 * Math.min(41, Math.abs(x + 19)) +
-        4.3 * Math.sin(z * 0.048 + phi) +
+        0.24 * Math.min(41, Math.abs(X + 19)) +
+        4.3 * Math.sin(Z * 0.048 + phi) +
         13 * h1;
       h -= 16 * (1 - smooth(5, 18, wall));
       h += 2.2 * smooth(27, 31, wall);
     }
     if (id === "forest")
       h +=
-        3.1 * Math.sin(x * 0.045 - z * 0.034 + tide) +
-        2 * Math.cos(x * 0.054 + z * 0.039 + phi) +
+        3.1 * Math.sin(X * 0.045 - Z * 0.034 + tide) +
+        2 * Math.cos(X * 0.054 + Z * 0.039 + phi) +
         8 * h1;
-    if (id === "shipyard") h = 3.14 + .43 * long + 4.6 * h1 + 3.1 * smooth(16, 68, -x) - 1.9 * smooth(38, 76, z);
+    if (id === "shipyard") h = 3.14 + .43 * long + 4.6 * h1 + 3.1 * smooth(16, 68, -X) - 1.9 * smooth(38, 76, Z);
     if (id === "hillside") {
-      const grade = Math.max(0, (z * .72 - x * .32 + 29) / 17.5);
+      const grade = Math.max(0, (Z * .72 - X * .32 + 29) / 17.5);
       h += 2.7 * (Math.floor(grade) + smooth(.16, .89, grade % 1)) + 8.2 * h1;
     }
-    if (id === "downtown") h += 3.1 * smooth(-28, 46, z) - 2.7 * smooth(13, 64, x);
-    if (id === "oldtown") h += 5.0 * smooth(6, 65, z) - 2.8 * Math.exp(-((x - streamX(z)) ** 2) / 340);
-    if (id === "tramway") h = 3.15 + .39 * long + 3.6 * smooth(21, 62, Math.abs(x)) + 2.2 * h1;
+    if (id === "downtown") h += 3.1 * smooth(-28, 46, Z) - 2.7 * smooth(13, 64, X);
+    if (id === "oldtown") h += 5.0 * smooth(6, 65, Z) - 2.8 * Math.exp(-((X - streamX(Z)) ** 2) / 340);
+    if (id === "tramway") h = 3.15 + .39 * long + 3.6 * smooth(21, 62, Math.abs(X)) + 2.2 * h1;
     if (id === "safe") h = 2.9 + 0.62 * long + 3.2 * h1;
     // Keep the start village walkable, even where the surrounding island has a steep coast.
     const core =
