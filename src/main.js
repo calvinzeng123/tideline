@@ -706,7 +706,7 @@ function processState(next) {
     next.stage,
     next.completed,
   );
-  $("#map-caption").textContent = (map.mapKind === "field" ? moodFor(map.seed).name + " · " : "") + map.name;
+  $("#map-caption").textContent = (map.mapKind === "field" && !next.flight ? moodFor(map.seed).name + " · " : "") + map.name;
   $(".radar").setAttribute("aria-label", "展开" + map.name + "地图");
   $("#map").setAttribute("aria-label", map.name + "小地图");
   $("#interaction-hint").textContent = map.id === "cabin" ? "抓住／松开扶手" : "开关门";
@@ -1108,7 +1108,7 @@ function updateHUD() {
   if (!arrival.hidden) {
     $("#arrival-label").textContent = ready
       ? "小队即将传送"
-      : "已登陆 · " + (map.mapKind === "field" ? moodFor(map.seed).name + " · " : "") + map.name;
+      : "已登陆 · " + (map.mapKind === "field" && !state.flight ? moodFor(map.seed).name + " · " : "") + map.name;
     $("#arrival-title").textContent = ready ? "准备离港" : "距灾情揭晓";
     $("#arrival-count").textContent = String(time).padStart(2, "0");
     arrival.querySelector(".arrival-track i").style.transform =
