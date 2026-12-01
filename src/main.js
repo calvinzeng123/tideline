@@ -63,6 +63,7 @@ let quality = read("quality", "auto"),
   currentDialog = "",
   session = null,
   world = null;
+let autoFollowed = "", overview = false;
 let worldFactory, offshoreDirection, following = false,
   worldSeed,
   cameraRound = "";
@@ -620,7 +621,13 @@ function processState(next) {
   if (!session || !next) return;
   state = next;
   const own = next.players.find((p) => p.id === session.id);
-  if (next.mapKind !== "field" || !own?.spectating || !spectator(next)) following = false;
+  // Once a knocked-out responder reaches the outpost gallery, cut to the live field.
+  const outKey = own?.spectating && own.elimination && next.mapKind === "field" ? next.round + "/" + own.elimination.elapsed : "";
+  if (outKey && outKey !== autoFollowed && spectator(next)) {
+    autoFollowed = outKey;
+    following = true;
+  }
+  if (next.mapKind !== "field" || !own?.spectating || !spectator(next)) following = overview = false;
   const subject = cameraPlayer(next);
   const map = currentMap(next);
   const fractured = map.mapKind === "field" && Boolean(next.collapse);
@@ -686,6 +693,7 @@ function processState(next) {
       Object.assign(input.view, offshoreDirection(map.seed, map.mapKind, me.x, me.z, me.y));
     }
     if (following && me) input.view.yaw = (me.yaw || 0) + Math.PI;
+    input.view.overview = following && overview;
     arrivalTime = performance.now();
     guidedCamera = null;
     cameraRound = poseKey;
@@ -943,6 +951,25 @@ function updateDamage(me) {
   }
   lastHp = me.hp;
 }
+// Everyone still on the field, live: health, height and status. Click to follow, or view all.
+let watchListKey = "";
+function renderWatchList(snapshot, current) {
+  const field = snapshot.players.filter((p) => p.space === "field" && !p.spectating);
+  const rows = field.map((p) => {
+    const hp = Math.max(0, Math.round(p.hp));
+    const status = !p.alive ? "倒地" : p.grounded === false ? "腾空" : hp < 35 ? "危险" : "坚持中";
+    return [p.id, p.name, hp, status, Math.round(p.y)];
+  });
+  const key = JSON.stringify([rows, current?.id, overview]);
+  if (key === watchListKey) return;
+  watchListKey = key;
+  $("#watch-list").innerHTML = rows.length
+    ? rows.map(([id, name, hp, status, y]) =>
+        '<button data-action="watch" data-id="' + escapeText(id) + '" aria-pressed="' + (!overview && current?.id === id) + '"><b>' +
+        escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("") +
+      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>全景俯瞰</b><small>一屏看到所有人</small></button>'
+    : "<small>场上已经没有人了</small>";
+}
 function spectator(state, direction = 0) {
   const survivors = state.players.filter((p) => p.alive && !p.spectating && p.space !== "safe");
   if (!survivors.length) {
@@ -1078,6 +1105,7 @@ function updateHUD() {
     $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
     $('[data-action="spectate-toggle"]').textContent = watching ? "返回安全岛" : state.flight === CABIN_ID ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
     $('[data-action="spectate-toggle"]').disabled = !state.players.some((p) => !p.spectating && p.alive);
+    renderWatchList(state, watching ? me : null);
   }
   const map = currentMap(),
     scenario = scenarioById[state.disaster];
@@ -1354,6 +1382,7 @@ function tick(now) {
       input.view.yaw += Math.atan2(Math.sin(angle),Math.cos(angle))*(1-Math.exp(-3.8*dt));
     }
   }
+  input.view.overview = following && overview;
   world.update(
     dt,
     state,
@@ -1542,11 +1571,20 @@ document.addEventListener("click", (e) => {
       break;
     case "spectate-prev":
     case "spectate-next":
-      if (state && following) { spectator(state, action === "spectate-next" ? 1 : -1); processState(state); }
+      if (state && following) { overview = false; spectator(state, action === "spectate-next" ? 1 : -1); processState(state); }
+      break;
+    case "watch": {
+      const id = e.target.closest("[data-id]")?.dataset.id;
+      if (state && id) { spectatorTarget = id; overview = false; following = Boolean(spectator(state)); processState(state); updateHUD(); }
+      break;
+    }
+    case "watch-overview":
+      if (state && spectator(state)) { following = true; overview = !overview; processState(state); updateHUD(); }
       break;
     case "spectate-toggle":
       if (state && state.players.find(p => p.id === session?.id)?.spectating) {
         following = !following && Boolean(spectator(state));
+        if (!following) overview = false;
         processState(state);
         updateHUD();
       }

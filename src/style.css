@@ -2255,3 +2255,24 @@ dialog.editing-touch.placing-touch {
   letter-spacing: 0.06em;
 }
 #outcome-points:empty { display: none; }
+#watch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: min(92vw, 640px);
+}
+#watch-list button {
+  display: grid;
+  gap: 3px;
+  min-width: 108px;
+  padding: 6px 9px;
+  text-align: left;
+  border: 1px solid #5a6a64;
+  background: #141c1bd9;
+}
+#watch-list button[aria-pressed="true"] { border-color: var(--lime); }
+#watch-list b { font-size: 13px; }
+#watch-list small { font-size: 11px; color: var(--muted); }
+.watch-hp { display: block; height: 4px; background: #2a3532; }
+.watch-hp i { display: block; height: 100%; background: linear-gradient(90deg, #ff6a55, var(--lime)); }

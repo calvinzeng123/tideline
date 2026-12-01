@@ -1,3 +1,4 @@
+import { KNOCKDOWN_SECONDS } from "../src/sim.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addPlayer, newGame, startFieldPractice, stepGame } from "../src/sim.js";
@@ -53,7 +54,8 @@ test("crew move using ordinary inputs and follow classic knockouts and next-roun
   assert.ok(Math.hypot(pilot.x - humanStart[0],pilot.z - humanStart[1]) < .3);
 
   crew[0].hp = 0;
-  advance(g, drive, input, .04);
+  // The knocked-out bot slumps for a moment before it is sent to the gallery.
+  advance(g, drive, input, KNOCKDOWN_SECONDS + .05);
   assert.equal(crew[0].spectating, true);
   assert.equal(crew[0].space, "safe");
   assert.equal(input.has(crew[0].id), false);
@@ -110,7 +112,7 @@ test("an exposed bot takes the moving ball's impulse and actually falls from the
   g.elapsed = t - 1/60;
   advance(g,drive,input,1/60);
   assert.ok(bot.hp < 100 && bot.vy > 0 && bot.vx * ball.vx > 0);
-  advance(g,drive,input,4);
+  advance(g,drive,input,4 + KNOCKDOWN_SECONDS);
   assert.equal(bot.elimination?.cause,"overboard");
   assert.equal(bot.spectating,true);
   assert.equal(g.hostId,human.id);

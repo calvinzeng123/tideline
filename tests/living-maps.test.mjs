@@ -110,7 +110,7 @@ test("sinkholes open near players under pressure, after a warning, off building 
   // Stand in an open hole: the responder drops out of the round.
   const open = g.sinkholes.find((s) => s.at <= g.elapsed);
   Object.assign(p, { x: open.x, z: open.z, y: g.map.groundHeight(open.x, open.z), hp: 100, vy: 0 });
-  for (let i = 0; i < 3 / STEP && p.space === "field"; i++) stepGame(g, new Map());
+  for (let i = 0; i < 6 / STEP && p.space === "field"; i++) stepGame(g, new Map());
   assert.equal(p.space, "safe");
 });
 

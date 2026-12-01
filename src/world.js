@@ -190,7 +190,20 @@ function createActors(scene, camera, map, canvas) {
         a.root.position.z,
       );
     }
-    if (self) {
+    const standing = view.overview ? players.filter((p) => p.alive !== false) : [];
+    if (view.overview && standing.length) {
+      // Overview: hover above the remaining responders and keep them all in frame.
+      let cx = 0, cy = 0, cz = 0, spread = 0;
+      for (const p of standing) { cx += p.x; cy += p.y; cz += p.z; }
+      cx /= standing.length; cy /= standing.length; cz /= standing.length;
+      for (const p of standing) spread = Math.max(spread, Math.hypot(p.x - cx, p.z - cz));
+      const reach = Math.min(90, 26 + spread * 1.25), yaw = view.yaw || 0;
+      camFocus.set(cx, cy + 1, cz);
+      desired.set(cx + Math.sin(yaw) * reach * 0.75, cy + reach * 0.85, cz + Math.cos(yaw) * reach * 0.75);
+      look.copy(camFocus);
+      camera.position.lerp(desired, 1 - Math.exp(-step * 4));
+      previousId = "overview";
+    } else if (self) {
       const avatar = avatars.get(self.id),
         base = avatar.root.position,
         yaw = view.yaw || 0,

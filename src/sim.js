@@ -1,7 +1,7 @@
 import { CABIN_ID, CABIN_Y, cabinArrival, cabinBodyContact, cabinBreachLoad, cabinCeilingAt,
   cabinConstrain, cabinFloorAt, cabinHandleAt, cabinHandlePoint, cabinWalkHeight,
   newCabin, updateCabin } from "./cabin.js";
-import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightFrame, flightContact, isFlightChallenge } from "./flight.js";
+import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flightContact, isFlightChallenge } from "./flight.js";
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS } from "./terrain.js";
@@ -335,6 +335,7 @@ export function startFieldPractice(game, id, kind, form = "variant") {
 }
 
 function respawn(p, map) {
+  delete p.downAt;
   delete p.holdPanel; delete p.driftX; delete p.driftZ; delete p.lastHit; delete p.hitAt; delete p.hitUntil;
   const { wins, rescues } = p;
   Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues });
@@ -602,6 +603,29 @@ function movePlayer(
   machinery,
 ) {
   const map = game.map;
+  if (!p.alive && p.downAt != null && !p.lost) {
+    // A knocked-out responder slumps where they fell, carried by momentum and gravity.
+    const damp = Math.exp(-3 * dt);
+    p.vx *= damp;
+    p.vz *= damp;
+    constrainHorizontal(game, p, p.x + p.vx * dt, p.z + p.vz * dt);
+    const previousFeet = p.y;
+    p.vy -= G * dt;
+    p.y += p.vy * dt;
+    const floor = game.cabin
+      ? cabinWalkHeight(game.cabin, p.x, p.z, previousFeet)
+      : lostAt(game, p.x, p.z)
+        ? -Infinity
+        : game.flight
+          ? previousFeet >= FLIGHT_DECK_Y - 0.08 && Number.isFinite(flightDeckHeight(p.x, p.z)) ? FLIGHT_DECK_Y : -Infinity
+          : map.walkHeight?.(p.x, p.z, previousFeet, game.destroyed) ?? map.groundHeight(p.x, p.z);
+    if (p.y <= floor) {
+      p.y = floor;
+      p.vy = 0;
+      p.grounded = true;
+    } else p.grounded = false;
+    return;
+  }
   if (!p.alive) {
     if (game.cabin && !p.lost && !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z))) {
       p.grounded=false;p.revive=0;p.vy-=G*dt;p.y+=p.vy*dt;
@@ -946,6 +970,7 @@ function pressuredFlightFrame(game) {
 const STORM_FIELDS = ["harbor", "farm", "freight", "research", "forest", "downtown", "oldtown", "tramway", "shipyard", "hillside"];
 const STORM_ONSET = 0.55;
 const DECIDED_HOLD_SECONDS = 2.5;
+export const KNOCKDOWN_SECONDS = 2.2;
 function addPressureStorm(game) {
   if (game.secondaryDisaster || game.flight || game.groundPlan || !DISASTERS.includes(game.disaster)) return;
   if (game.pressure < STORM_ONSET || !STORM_FIELDS.includes(game.map.id)) return;
@@ -1047,9 +1072,18 @@ export function stepGame(game, inputs, dt = STEP) {
           cause: eliminationCause,
           elapsed,
         });
+      p.elimination = { cause: eliminationCause, elapsed };
+      inputs.delete(p.id);
+      // Play the fall where it happened, then send the responder to the outpost gallery.
+      p.alive = false;
+      p.hp = 0;
+      p.downAt = game.elapsed;
+    }
+    if (p.downAt != null && game.mode === "classic" && game.elapsed - p.downAt >= KNOCKDOWN_SECONDS) {
+      const elimination = p.elimination;
       respawn(p, game.safeWorld.map);
       placeSpectatorOnLookout(p, game.safeWorld.map);
-      p.elimination = { cause: eliminationCause, elapsed };
+      p.elimination = elimination;
       inputs.delete(p.id);
     }
   }

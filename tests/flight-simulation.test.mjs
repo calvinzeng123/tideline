@@ -1,3 +1,4 @@
+import { KNOCKDOWN_SECONDS } from "../src/sim.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {FLIGHT_CHALLENGES,flightDeckHeight} from "../src/flight.js";
@@ -60,7 +61,9 @@ test("a real contact accelerates a stationary responder off the deck and other c
     if(p.elimination) break;
   }
   assert.ok(hit && aloft && offEdge);
-  assert.equal(p.elimination?.cause,"overboard");assert.equal(p.space,"safe");
+  assert.equal(p.elimination?.cause,"overboard");assert.equal(p.space,"field");
+  for(let i=0;i<KNOCKDOWN_SECONDS/STEP+2;i++) stepGame(game,new Map());
+  assert.equal(p.space,"safe");
   const snapshot=JSON.parse(JSON.stringify(game));
   assert.equal(snapshot.players.find(q=>q.id==="g").elimination.cause,"overboard");
   assert.equal(snapshot.collapse,null);

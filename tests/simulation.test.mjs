@@ -1,3 +1,4 @@
+import { KNOCKDOWN_SECONDS } from "../src/sim.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -630,9 +631,11 @@ test("one-life rounds exclude mid-round spectators, tally only survivors, and re
   a.grace = 60; // Isolate scoring from the randomly drawn storm in this rules test.
   b.hp = 0;
   tick(g, 1);
+  assert.ok(!b.alive && b.space === "field", "slumps where they fell");
+  tick(g, Math.ceil(KNOCKDOWN_SECONDS / STEP) + 1);
   assert.ok(b.spectating && b.alive && b.space === "safe");
-  // One of two entrants left: the cycle holds the decided round for 2.5 s before settling it.
-  tick(g, 140);
+  // A last survivor plays on: the round is not settled early.
+  tick(g, 20);
   assert.equal(g.phase, "impact");
   assert.equal(b.hp, 100);
   const name = g.map.name,
@@ -670,7 +673,7 @@ test("one-life rounds exclude mid-round spectators, tally only survivors, and re
   finishPhase(g);
   finishPhase(g);
   for (const p of g.players) p.hp = 0;
-  tick(g, 1);
+  tick(g, Math.ceil(KNOCKDOWN_SECONDS / STEP) + 2);
   assert.ok(g.players.every((p) => p.spectating));
   assert.equal(g.phase, "impact");
   finishPhase(g);
@@ -1100,7 +1103,7 @@ test("all twelve classic spectator slots stand on the seaward rooftop gallery an
     finishPhase(g);
     finishPhase(g);
     host.hp = 0;
-    stepGame(g, new Map());
+    for (let i = 0; i < KNOCKDOWN_SECONDS / STEP + 2; i++) stepGame(g, new Map());
     const m = g.safeWorld.map,
       h = m.landmark,
       roof = h.floor + h.h;
