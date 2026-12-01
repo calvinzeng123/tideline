@@ -5,7 +5,7 @@ import { damageProp } from "./structures.js";
 // ground opens into sinkholes and buildings fail one after another. Pressure P (0–1)
 // drives all three; the room is authoritative and replicates sinkholes and damage.
 
-const SEA_MAX = 6.5;
+const SEA_MAX = 5;
 const smooth = (a, b, v) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -13,13 +13,13 @@ const smooth = (a, b, v) => {
 const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
 
 export function seaRiseFor(p) {
-  return SEA_MAX * smooth(0.3, 1, p) ** 1.2;
+  return SEA_MAX * smooth(0.4, 1, p) ** 1.2;
 }
 
 export const SINKHOLE_WARNING = 2.5;
-export const MAX_SINKHOLES = 14;
-const SINKHOLE_ONSET = 0.35;
-const COLLAPSE_ONSET = 0.45;
+export const MAX_SINKHOLES = 10;
+const SINKHOLE_ONSET = 0.5;
+const COLLAPSE_ONSET = 0.6;
 
 const memories = new WeakMap();
 function memoryOf(game) {
@@ -56,10 +56,10 @@ function openSinkholes(game, mem, P) {
   const t = game.elapsed;
   mem.nextSink ??= t;
   if (t < mem.nextSink) return;
-  mem.nextSink = t + lerp(7, 3, (P - SINKHOLE_ONSET) / (1 - SINKHOLE_ONSET));
+  mem.nextSink = t + lerp(9, 4.5, (P - SINKHOLE_ONSET) / (1 - SINKHOLE_ONSET));
   game.sinkholes ??= [];
   const map = game.map;
-  const r = 2.2 + 1.6 * P;
+  const r = 2 + 1.2 * P;
   for (const p of responders(game)) {
     if (game.sinkholes.length >= MAX_SINKHOLES) break;
     for (let tries = 0; tries < 12; tries++) {
@@ -93,7 +93,7 @@ function failBuildings(game, mem, P) {
   if (P < COLLAPSE_ONSET) return;
   mem.nextBuilding ??= t;
   if (t < mem.nextBuilding) return;
-  mem.nextBuilding = t + lerp(6, 2.2, (P - COLLAPSE_ONSET) / (1 - COLLAPSE_ONSET));
+  mem.nextBuilding = t + lerp(8, 3.5, (P - COLLAPSE_ONSET) / (1 - COLLAPSE_ONSET));
   const map = game.map;
   const people = responders(game);
   const finale = game.remaining <= 12;

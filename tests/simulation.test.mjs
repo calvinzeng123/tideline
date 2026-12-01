@@ -23,7 +23,7 @@ import {
 } from "../src/disasters.js";
 import { stepDebris } from "../src/debris.js";
 import { planCampaign, SUITABLE_THEMES } from "../src/campaign.js";
-import { openSession } from "../src/network.js";
+import { openSession, mergeState } from "../src/network.js";
 import { Room } from "../src/room.js";
 import { panelSurfaceAt, spawnPanel, settleRubble } from "../src/panels.js";
 import { makeCargo, stepCargo, contactCargo } from "../src/salvage.js";
@@ -196,10 +196,8 @@ class Peer extends EventTarget {
       this.welcome = packet.state;
     }
     this.last = packet.state;
-    const prev = this.latest;
-    this.latest = { ...packet.state };
-    for (const k of ["cargo", "debris", "doors", "destroyed"])
-      if (this.latest[k] === undefined) this.latest[k] = prev?.[k];
+    // Rebuild the full state exactly as the browser client does.
+    this.latest = packet.type === "welcome" ? { ...packet.state } : mergeState(this.latest, structuredClone(packet.state));
   }
   action(obj) {
     this.dispatchEvent(
@@ -1123,5 +1121,57 @@ test("all twelve classic spectator slots stand on the seaward rooftop gallery an
         (p) => p.space === "field" && !p.spectating && p.hp === 100,
       ),
     );
+  }
+});
+
+test("a client rebuilding state from delta broadcasts matches the room throughout a busy round", async () => {
+  const { setBotCount, createBotController } = await import("../src/bots.js");
+  const r = new Room("DELTA", "k", () => {}), host = new Peer(), guest = new Peer();
+  try {
+    r.attach(host);
+    host.action({ type: "hello", ownerKey: "k", name: "甲" });
+    r.attach(guest);
+    guest.action({ type: "hello", name: "乙" });
+    r.stop();
+    const g = r.game;
+    setBotCount(g, g.hostId, 6);
+    stackCycleDeck(g, ["tornado"]);
+    startRound(g, g.hostId);
+    const drive = createBotController(g), inputs = new Map();
+    const round = (v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v);
+    let checks = 0;
+    for (let i = 0; i < 60 * 60; i++) {
+      if (g.phase !== "impact" && g.remaining > STEP * 2) g.elapsed = Math.max(g.elapsed, g.duration - STEP * 2);
+      if (g.phase === "impact" && g.elapsed < 20) g.elapsed = 20;
+      drive(inputs);
+      stepGame(g, inputs);
+      if (i % 4) continue;
+      r.broadcast();
+      checks++;
+      const seen = guest.latest;
+      assert.deepEqual(seen.players.map((p) => p.id), g.players.map((p) => p.id));
+      for (const p of g.players) {
+        const q = seen.players.find((x) => x.id === p.id);
+        for (const k of ["x", "y", "z", "hp", "alive", "space", "skin", "item", "name", "spectating"])
+          assert.ok(Math.abs((round(p[k]) ?? 0) - (q[k] ?? 0)) < 0.02 || round(p[k]) === q[k], `${p.id}.${k}: ${p[k]} vs ${q[k]}`);
+      }
+      assert.deepEqual(Object.keys(seen.destroyed).filter((k) => seen.destroyed[k]).sort(), Object.keys(g.destroyed).filter((k) => g.destroyed[k]).sort());
+      // Debris refreshes on the room's wall clock (~9 Hz); compare when this broadcast carried one.
+      const refreshed = guest.last.debrisPacked !== undefined || guest.last.debris !== undefined;
+      if (refreshed) assert.deepEqual(seen.debris.map((b) => b.id), g.debris.map((b) => b.id));
+      for (const b of refreshed ? g.debris : []) {
+        const c = seen.debris.find((x) => x.id === b.id);
+        // Debris transforms refresh at ~9 Hz; between refreshes the client extrapolates.
+        const drift = 0.05;
+        assert.ok(Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z) < drift, "debris " + b.id + " server " + [b.x, b.y, b.z, b.vx, b.vy, b.vz].map((v) => v?.toFixed(2)) + " client " + [c.x, c.y, c.z].map((v) => v?.toFixed(2)) + " kind " + b.kind + " i " + i);
+      }
+      const wire = (v) => JSON.stringify(v ?? null, (_, x) => (typeof x === "number" ? Math.round(x * 1000) / 1000 : x));
+      assert.equal(wire(seen.hazard.localEvents), wire(g.hazard.localEvents));
+    }
+    assert.ok(checks > 500);
+  } finally {
+    host.close();
+    guest.close();
+    r.stop();
   }
 });

@@ -32,7 +32,7 @@ test("pressured force keeps climbing to the final seconds instead of fading out"
       mid = at(kind, 20).hazard.intensity,
       late = at(kind, 41.9).hazard.intensity;
     assert.ok(mid > early && late > mid, kind);
-    assert.ok(late > 1.3, kind);
+    assert.ok(late > 1.05, kind);
   }
 });
 

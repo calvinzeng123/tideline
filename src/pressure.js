@@ -21,7 +21,7 @@ export function pressureAt(elapsed, duration, round = 1) {
 }
 
 // Natural force multiplier: softer than the old fixed tuning at first, harsher at the end.
-export const severity = (p) => 0.6 + 0.8 * p;
+export const severity = (p) => 0.55 + 0.55 * p;
 // Machinery tempo multiplier.
 export const tempo = (p) => 1 + 0.8 * p;
 

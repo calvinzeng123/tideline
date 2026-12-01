@@ -39,7 +39,7 @@ test("later rounds start under more pressure, capped", () => {
 });
 
 test("severity and tempo scale with pressure; machine clock speeds up", () => {
-  assert.ok(severity(1) > 1.3 && severity(0) < 0.7);
+  assert.ok(severity(1) > 1.05 && severity(0) < 0.6);
   assert.equal(tempo(0), 1);
   assert.ok(Math.abs(tempo(1) - 1.8) < 1e-9);
   assert.equal(warpedTime(0, 42, 1), 0);

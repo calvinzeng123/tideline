@@ -43,15 +43,15 @@ function run(g, from, seconds, each) {
   }
 }
 
-test("the sea rises with pressure only after a third of the curve", () => {
-  assert.equal(seaRiseFor(0.2), 0);
-  assert.ok(seaRiseFor(0.6) > 0.5 && seaRiseFor(0.6) < seaRiseFor(0.9));
-  assert.ok(Math.abs(seaRiseFor(1) - 6.5) < 1e-9);
+test("the sea rises with pressure only after 40% of the curve", () => {
+  assert.equal(seaRiseFor(0.35), 0);
+  assert.ok(seaRiseFor(0.7) > 0.5 && seaRiseFor(0.7) < seaRiseFor(0.9));
+  assert.ok(Math.abs(seaRiseFor(1) - 5) < 1e-9);
   const { g } = toImpact("hail");
   run(g, 1, 0.1);
   assert.ok(!(g.hazard.seaRise > 0));
   run(g, g.duration - 8, 0.1);
-  assert.ok(g.hazard.seaRise > 6);
+  assert.ok(g.hazard.seaRise > 4.6);
   const s = g.map.SPAWN;
   assert.ok(waterHeightAt(g.hazard, s.x + 50, s.z + 50) >= g.hazard.seaRise);
 });
@@ -64,13 +64,13 @@ test("flooded low ground drowns a non-tsunami responder", () => {
     if (["quarry", "gorge"].includes(g.map.id)) break;
   }
   assert.ok(["quarry", "gorge"].includes(g.map.id));
-  run(g, g.duration - 14, 0.05);
+  run(g, g.duration - 11, 0.05);
   // Find dry-at-start low ground now under the flood.
   let spot = null;
   for (let r = 10; r < 90 && !spot; r += 3)
     for (let a = 0; a < 24 && !spot; a++) {
       const x = Math.sin(a) * r, z = Math.cos(a) * r, y = g.map.groundHeight(x, z);
-      if (y > 2 && y < g.hazard.seaRise - 2.5 && !g.map.buildingAt(x, z, g.destroyed)) spot = { x, z, y };
+      if (y > 1.8 && y < g.hazard.seaRise - 1.4 && !g.map.buildingAt(x, z, g.destroyed)) spot = { x, z, y };
     }
   assert.ok(spot, "low ground exists");
   Object.assign(p, spot, { hp: 100, vx: 0, vy: 0, vz: 0, grace: 0 });

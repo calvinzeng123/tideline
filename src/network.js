@@ -214,59 +214,8 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
         }, 33);
         resolve(session);
       } else if (packet.type === "state") {
-        if (!packet.state.groundNotices) {
-          const notices = session.state?.seed === packet.state.seed ? session.state.groundNotices : [];
-          if (packet.state.groundAdds) {
-            // A just-joined peer's welcome may already contain part of this broadcast.
-            const overlap = Math.max(0, notices.length - packet.state.groundFrom);
-            notices.push(...packet.state.groundAdds.slice(overlap));
-          }
-          packet.state.groundNotices = notices;
-        }
-        delete packet.state.groundFrom;
-        delete packet.state.groundAdds;
-        // Rigid shapes are announced once; subsequent transforms reuse their geometry.
-        if(packet.state.debris?.length && session.state?.seed===packet.state.seed){
-          const prior = new Map(
-            [...(session.state.rubble || []), ...(session.state.debris || [])]
-              .filter((b) => b.kind === "panel")
-              .map((b) => [b.id, b]),
-          );
-          for(let i=0;i<packet.state.debris.length;i++){
-            const b=packet.state.debris[i];
-            if(b.kind==="panel" && b.width===undefined && prior.has(b.id))packet.state.debris[i]={...prior.get(b.id),...b};
-          }
-        }
-        // The room omits its freight array between movement keyframes.
-        for (const k of ["cargo", "debris", "destroyed", "doors", "strain", "fractures"]) {
-          if (packet.state[k] === undefined)
-            packet.state[k] =
-              (session.state?.seed === packet.state.seed ? session.state[k] : undefined) ??
-              (k === "doors" || k === "destroyed" || k === "strain" ? {} : []);
-        }
-        const marks = packet.state.fractures;
-        if (packet.state.fractureAdds?.length || marks.length) {
-          const current = new Map(marks.map(event => [event.id, event]));
-          for (const event of packet.state.fractureAdds || []) current.set(event.id, event);
-          packet.state.fractures = [...current.values()].filter(event =>
-            packet.state.phase === "impact" && packet.state.elapsed >= event.at - .06 && packet.state.elapsed - event.at <= 3.2);
-        }
-        if (!Array.isArray(packet.state.rubble)) {
-          const prior = session.state?.seed === packet.state.seed ? session.state.rubble || [] : [];
-          if (packet.state.rubbleAdded?.length) {
-            const merged = new Map(prior.map(b => [b.id, b]));
-            for (const b of packet.state.rubbleAdded) merged.set(b.id, b);
-            packet.state.rubble = [...merged.values()];
-          } else packet.state.rubble = prior;
-        }
-        if (packet.state.mapKind === "safe") {
-          const {safeSeed, seed, doors, destroyed, debris, cargo} = packet.state;
-          packet.state.safeWorld = { seed: safeSeed ?? seed, doors, destroyed, debris, cargo };
-        } else if (!packet.state.safeWorld) {
-          packet.state.safeWorld = session.state?.safeWorld;
-        }
-        session.state = packet.state;
-        onState?.(packet.state);
+        session.state = mergeState(session.state, packet.state);
+        onState?.(session.state);
       } else if (packet.type === "pong")
         session.rtt = Math.max(0, Math.round(performance.now() - packet.time));
     });
@@ -281,4 +230,108 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
       else if (!quit) onClose?.("与房间断开连接，请重新加入");
     });
   });
+}
+
+// Rebuilds a full room state from a broadcast, which omits or abbreviates what has not
+// changed since the previous one. `prev` is the last full state this client holds.
+export function mergeState(prev, next) {
+  if (!next.groundNotices) {
+    const notices = prev?.seed === next.seed ? prev.groundNotices : [];
+    if (next.groundAdds) {
+      // A just-joined peer's welcome may already contain part of this broadcast.
+      const overlap = Math.max(0, notices.length - next.groundFrom);
+      notices.push(...next.groundAdds.slice(overlap));
+    }
+    next.groundNotices = notices;
+  }
+  delete next.groundFrom;
+  delete next.groundAdds;
+  // Rigid shapes are announced once; subsequent transforms reuse their geometry.
+  if(next.debris?.length && prev?.seed===next.seed){
+    const prior = new Map(
+      [...(prev.rubble || []), ...(prev.debris || [])]
+        .filter((b) => b.kind === "panel")
+        .map((b) => [b.id, b]),
+    );
+    for(let i=0;i<next.debris.length;i++){
+      const b=next.debris[i];
+      if(b.kind==="panel" && b.width===undefined && prior.has(b.id))next.debris[i]={...prior.get(b.id),...b};
+    }
+  }
+  // Players arrive as per-field deltas; null removes a field.
+  if (next.playersDelta) {
+    const prior = new Map((prev?.players || []).map((p) => [p.id, p]));
+    next.players = next.players.map((d) => {
+      const merged = d.full ? {} : { ...(prior.get(d.id) || {}) };
+      for (const [k, v] of Object.entries(d)) {
+        if (k === "full") continue;
+        if (v === null) delete merged[k];
+        else merged[k] = v;
+      }
+      return merged;
+    });
+    delete next.playersDelta;
+  }
+  // Rarely changing parts are omitted while unchanged.
+  for (const k of ["lastOutcome", "history", "secondaryHistory"])
+    if (!(k in next) || next[k] === undefined) next[k] = prev?.[k] ?? (k === "lastOutcome" ? null : k === "history" ? [] : {});
+  for (const k of ["sinkholes", "traps", "itemEvents"])
+    if (next[k] === undefined) next[k] = prev?.seed === next.seed ? prev?.[k] ?? [] : [];
+  const sameMap = prev?.seed === next.seed;
+  // Debris: the id list is authoritative; bodies at rest keep their last transform.
+  if (next.debrisPacked) {
+    next.debris = next.debrisPacked.map(([id, kind, x, y, z, vx, vy, vz, radius, rx, ry, rz, shape]) =>
+      kind === "panel" ? { id, kind, x, y, z, vx, vy, vz, radius, rx, ry, rz, ...(shape || {}) } : { id, kind, x, y, z, vx, vy, vz, radius });
+    delete next.debrisPacked;
+  }
+  if (next.debrisIds) {
+    const latest = new Map((sameMap ? prev.debris || [] : []).map((b) => [b.id, b]));
+    for (const b of next.debris || []) latest.set(b.id, { ...latest.get(b.id), ...b });
+    next.debris = next.debrisIds.map((id) => latest.get(id)).filter(Boolean);
+    delete next.debrisIds;
+  }
+  // Damage only accumulates within a map: merge newly failed parts.
+  if (next.destroyedAdds) {
+    const merged = { ...(sameMap ? prev.destroyed || {} : {}) };
+    for (const k of next.destroyedAdds) merged[k] = true;
+    next.destroyed = merged;
+    delete next.destroyedAdds;
+  }
+  for (const key of ["hazard", "secondaryHazard"]) {
+    const h = next[key];
+    if (h?.cellsKept) {
+      delete h.cellsKept;
+      const prior = sameMap ? prev?.[key]?.localEvents : undefined;
+      if (prior) h.localEvents = prior;
+    }
+  }
+  // The room omits its freight array between movement keyframes.
+  for (const k of ["cargo", "debris", "destroyed", "doors", "strain", "fractures"]) {
+    if (next[k] === undefined)
+      next[k] =
+        (prev?.seed === next.seed ? prev[k] : undefined) ??
+        (k === "doors" || k === "destroyed" || k === "strain" ? {} : []);
+  }
+  const marks = next.fractures;
+  if (next.fractureAdds?.length || marks.length) {
+    const current = new Map(marks.map(event => [event.id, event]));
+    for (const event of next.fractureAdds || []) current.set(event.id, event);
+    next.fractures = [...current.values()].filter(event =>
+      next.phase === "impact" && next.elapsed >= event.at - .06 && next.elapsed - event.at <= 3.2);
+  }
+  if (!Array.isArray(next.rubble)) {
+    const prior = prev?.seed === next.seed ? prev.rubble || [] : [];
+    if (next.rubbleAdded?.length) {
+      const merged = new Map(prior.map(b => [b.id, b]));
+      for (const b of next.rubbleAdded) merged.set(b.id, b);
+      next.rubble = [...merged.values()];
+    } else next.rubble = prior;
+  }
+  if (next.mapKind === "safe") {
+    const {safeSeed, seed, doors, destroyed, debris, cargo} = next;
+    next.safeWorld = { seed: safeSeed ?? seed, doors, destroyed, debris, cargo };
+  } else if (!next.safeWorld) {
+    next.safeWorld = prev?.safeWorld;
+  }
+  return next;
 }

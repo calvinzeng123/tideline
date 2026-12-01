@@ -1,5 +1,7 @@
 import { flightTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
+import { createSelfPredictor } from "./predict.js";
+const predictor = createSelfPredictor();
 import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
 import { itemById } from "./items.js";
 import { shopHtml, shopAction, currentLoadout } from "./shop.js";
@@ -1392,7 +1394,8 @@ function tick(now) {
   if (!world || !session) return;
   const dt = Math.min(0.07, Math.max(0, (now - previous) / 1000));
   previous = now;
-  session.input(input.input());
+  const move = input.input();
+  session.input(move);
   const own = state.players.find((p) => p.id === session.id);
   const watching = following && own?.spectating && state.mapKind === "field";
   const target = watching && spectator(state);
@@ -1414,9 +1417,11 @@ function tick(now) {
     }
   }
   input.view.overview = following && overview;
+  // Online, your own character moves with your keys right away (see predict.js).
+  const shown = session.code ? predictor.apply(state, session.id, move, dt, (session.rtt || 0) / 2000 + 0.067) : state;
   world.update(
     dt,
-    state,
+    shown,
     target
       ? { ...input.view, selfId: target.id, firstPerson: false }
       : input.view,

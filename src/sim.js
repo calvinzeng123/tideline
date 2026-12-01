@@ -611,7 +611,7 @@ function constrainHorizontal(game, p, nx, nz) {
   if (game.rubble?.length && !lostAt(game, p.x, p.z)) resolveRubble(game, p);
 }
 
-export const SHELTER_RELIEF = 0.6;
+export const SHELTER_RELIEF = 0.75;
 export function shelteredIndoors(game, map, p) {
   const house = map.buildingAt?.(p.x, p.z, game.destroyed);
   if (!house) return false;
@@ -1026,7 +1026,7 @@ function pressuredFlightFrame(game) {
 
 // Weather companions supported by the paired-storm renderer and physics.
 const STORM_FIELDS = ["harbor", "farm", "freight", "research", "forest", "downtown", "oldtown", "tramway", "shipyard", "hillside"];
-const STORM_ONSET = 0.55;
+const STORM_ONSET = 0.7;
 const DECIDED_HOLD_SECONDS = 2.5;
 export const KNOCKDOWN_SECONDS = 2.2;
 export const GRIP_SECONDS = 2.5;

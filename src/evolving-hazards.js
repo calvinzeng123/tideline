@@ -81,7 +81,7 @@ export function updateLocalWeather(game,map) {
 // Cycle rounds: cells arrive every 9 s at first and every 4 s at the end, with a shorter
 // warning. Unfinished cells stay alive alongside the new ones.
 function pressuredCells(game, map, h, kind, age, pressure) {
-  const clock = pulseClock(age, Math.max(1, game.duration - firstWarning), game.stage, period, 4);
+  const clock = pulseClock(age, Math.max(1, game.duration - firstWarning), game.stage, period, 6);
   const warn = lead - 1.3 * pressure;
   const t = game.elapsed;
   const live = (h.localEvents ?? []).filter(e => t < e.start + e.lead + e.duration);

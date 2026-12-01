@@ -48,6 +48,29 @@ function roundedCargo(cargo) {
   );
 }
 
+// Players travel as deltas: each broadcast carries only the fields that changed since the
+// previous one (positions to the centimetre). A removed field is sent as null.
+const centimetre = (v) => (typeof v === "number" && !Number.isInteger(v) ? Math.round(v * 100) / 100 : v);
+function playerDeltas(players, sent) {
+  const seen = new Set();
+  const out = players.map((p) => {
+    seen.add(p.id);
+    const prev = sent.get(p.id);
+    const now = {};
+    for (const [k, v] of Object.entries(p)) now[k] = typeof v === "object" && v !== null ? JSON.stringify(v) : centimetre(v);
+    sent.set(p.id, now);
+    if (!prev) return { ...p, full: true };
+    const delta = { id: p.id };
+    for (const k of Object.keys(now)) if (prev[k] !== now[k]) delta[k] = typeof p[k] === "number" ? centimetre(p[k]) : p[k];
+    for (const k of Object.keys(prev)) if (!(k in now)) delta[k] = null;
+    return delta;
+  });
+  for (const id of [...sent.keys()]) if (!seen.has(id)) sent.delete(id);
+  return out;
+}
+// Rarely changing parts are only sent when they change; the client keeps its last copy.
+const STICKY = ["lastOutcome", "history", "secondaryHistory", "sinkholes", "traps", "itemEvents"];
+
 function encodeState(state, replacements) {
   return JSON.stringify(
     { type: "state", state: { ...state, ...replacements } },
@@ -232,7 +255,18 @@ export class Room {
       this.lastCargoAt = now;
       this.lastCargoRound = this.game.seed;
     }
+    this.sentPlayers ??= new Map();
+    this.sentSticky ??= {};
+    const sticky = {};
+    for (const k of STICKY) {
+      const json = JSON.stringify(this.game[k] ?? null);
+      if (!newMap && this.sentSticky[k] === json) sticky[k] = undefined;
+      this.sentSticky[k] = json;
+    }
     const changed = {
+      ...sticky,
+      players: playerDeltas(this.game.players, this.sentPlayers),
+      playersDelta: true,
       groundNotices: undefined,
       safeWorld: undefined,
       rubble: undefined,
@@ -294,8 +328,18 @@ export class Room {
     const doors = JSON.stringify(this.game.doors),
       destroyed = JSON.stringify(this.game.destroyed);
     if (newMap || doors !== this.lastDoors) changed.doors = this.game.doors;
-    if (newMap || destroyed !== this.lastDestroyed)
+    if (destroyed !== this.lastDestroyed) {
+      // Within one map damage only accumulates: send the newly failed parts.
+      const before = newMap ? null : this.lastDestroyedKeys;
+      const keys = Object.keys(this.game.destroyed).filter((k) => this.game.destroyed[k]);
+      if (before && keys.length >= before.size && [...before].every((k) => this.game.destroyed[k]))
+        changed.destroyedAdds = keys.filter((k) => !before.has(k));
+      else changed.destroyed = this.game.destroyed;
+      this.lastDestroyedKeys = new Set(keys);
+    } else if (newMap) {
       changed.destroyed = this.game.destroyed;
+      this.lastDestroyedKeys = new Set(Object.keys(this.game.destroyed));
+    }
     this.lastDoors = doors;
     this.lastDestroyed = destroyed;
     if (
@@ -303,30 +347,44 @@ export class Room {
       this.game.debris.length !== this.lastDebrisCount ||
       (this.game.debris.length && now - this.lastDebrisAt >= 112)
     ) {
-      changed.debris = this.game.debris.map((b) => {
-        const { id, kind, x, y, z, vx, vy, vz, radius } = b;
-        const transform = { id, kind, x, y, z, vx, vy, vz, radius };
-        if (kind === "panel") {
-          const { partId, role, material, width, height, depth, rx, ry, rz } =
-            b;
-          Object.assign(transform, { rx, ry, rz });
-          if (!this.sentPanelShapes.has(id)) {
-            Object.assign(transform, {
-              partId,
-              brokenAt: b.brokenAt,
-              role,
-              material,
-              width,
-              height,
-              depth,
-            });
-            this.sentPanelShapes.add(id);
+      // Resting bodies are not resent: the client keeps their last transform by id.
+      this.sentDebris ??= new Map();
+      if (newMap) this.sentDebris.clear();
+      changed.debrisIds = this.game.debris.map((b) => b.id);
+      // Packed as plain number arrays (centimetres): [id, kind, x, y, z, vx, vy, vz, radius, rx, ry, rz, shape?]
+      const cm = (v) => Math.round((v || 0) * 100) / 100;
+      changed.debris = undefined;
+      changed.debrisPacked = this.game.debris.filter((b) => {
+        const key = [b.x, b.y, b.z, b.rx, b.ry, b.rz].map((v) => Math.round((v || 0) * 50)).join(",");
+        if (this.sentDebris.get(b.id) === key) return false;
+        this.sentDebris.set(b.id, key);
+        return true;
+      }).map((b) => {
+        const row = [b.id, b.kind, cm(b.x), cm(b.y), cm(b.z), cm(b.vx), cm(b.vy), cm(b.vz), cm(b.radius)];
+        if (b.kind === "panel") {
+          row.push(cm(b.rx), cm(b.ry), cm(b.rz));
+          if (!this.sentPanelShapes.has(b.id)) {
+            row.push({ partId: b.partId, brokenAt: b.brokenAt, role: b.role, material: b.material, width: b.width, height: b.height, depth: b.depth });
+            this.sentPanelShapes.add(b.id);
           }
         }
-        return transform;
+        return row;
       });
       this.lastDebrisAt = now;
       this.lastDebrisCount = this.game.debris.length;
+      if (this.sentDebris.size > 400) for (const id of [...this.sentDebris.keys()]) if (!changed.debrisIds.includes(id)) this.sentDebris.delete(id);
+    }
+    // Local storm cells only change when a new cell forms.
+    for (const key of ["hazard", "secondaryHazard"]) {
+      const h = this.game[key];
+      if (!h) continue;
+      const cells = JSON.stringify(h.localEvents ?? null);
+      this.sentCells ??= {};
+      if (!newMap && this.sentCells[key] === cells) {
+        const { localEvents, ...rest } = h;
+        changed[key] = { ...rest, cellsKept: true };
+      }
+      this.sentCells[key] = cells;
     }
     const payload = encodeState(this.game, changed);
     if (this.game.phase === "lobby" && this.lastLobbyPayload === payload)
