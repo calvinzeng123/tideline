@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import { contactShadow } from "./avatar.js";
+import { createRagdoll, ragdollDriver } from "./ragdoll.js";
 
 // Quaternius base characters on the Universal Animation Library rig (same bone names),
 // dressed in a painted jumpsuit. One shared download per file; every player clones it.
@@ -155,13 +156,19 @@ export function createHero(skin, slot = 0) {
       loops.idle.setEffectiveWeight(1);
       loops.idle.time = slot * 0.41;
       mixer.update(0);
+      ragdoll = createRagdoll(model, "hero");
     })
     .catch((error) => console.error("无法读取人物模型", error));
 
+  const driver = ragdollDriver(root);
+  let ragdoll = null;
   function update(dt, player, speed, context = {}) {
     if (!mixer) return;
     const M = THREE.MathUtils;
     const down = player.alive === false;
+    if (driver.update(ragdoll, dt, down, context.support,
+      () => { body.rotation.set(0, 0, 0); body.position.set(0, 0, 0); shadow.visible = false; mixer.stopAllAction(); },
+      () => { shadow.visible = true; dead = false; for (const a of [loops.idle, ...loops.gaits, loops.air, loops.swim, loops.tread]) { a.play(); } })) return;
     const airborne = player.grounded === false && !down;
     const inWater = !down && context.waterDepth > 1.05;
     const intent = Number.isFinite(player.intent) ? player.intent : speed;

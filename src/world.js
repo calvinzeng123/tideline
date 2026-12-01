@@ -183,7 +183,11 @@ function createActors(scene, camera, map, canvas) {
       );
       const limit = 10.5 * step;
       a.root.rotation.y += Math.max(-limit, Math.min(limit, turn * Math.min(1, step * 11)));
-      a.update(step, p, speed, { waterDepth: water ? waterHeightAt(water, p.x, p.z) - p.y : 0 });
+      a.update(step, p, speed, {
+        waterDepth: water ? waterHeightAt(water, p.x, p.z) - p.y : 0,
+        // The floor under a ragdoll joint: none over a hole, a missing bay or open air.
+        support: (x, z, y) => gone(x, z) ? -Infinity : insideCabin ? cabinWalkHeight(state.cabin, x, z, y) : map.walkHeight(x, z, y, state.destroyed),
+      });
       decorate?.(a, p);
       a.label.visible = p.id !== selfId;
       if (a.label.visible) {

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import {cabinHandlePoint} from "./cabin.js";
+import { createRagdoll, ragdollDriver } from "./ragdoll.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
@@ -247,13 +248,20 @@ export function createRescuer(slot = 0) {
       mixer.update(0);
       for (const { bone, original } of poseBones)
         original.copy(bone.quaternion);
+      ragdoll = createRagdoll(model, "rescuer");
     })
     .catch((error) => console.error("无法读取救援队员模型", error));
 
-  function update(dt, player, speed) {
+  const driver = ragdollDriver(root);
+  let ragdoll = null;
+  function update(dt, player, speed, context = {}) {
     if (!mixer) return;
     const M = THREE.MathUtils;
     const down = player.alive === false;
+    // A knockout hands the skeleton to the ragdoll until the responder is back on their feet.
+    if (driver.update(ragdoll, dt, down, context.support,
+      () => { body.rotation.set(0, 0, 0); body.position.set(0, 0, 0); shadow.visible = false; },
+      () => { shadow.visible = true; })) return;
     const airborne = player.grounded === false && !down;
     const vy = player.vy || 0;
     // Pace steps by the gait the player asks for: a gust or current alone never walks.
