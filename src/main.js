@@ -725,14 +725,6 @@ function processState(next) {
   $(".radar").setAttribute("aria-label", "展开" + map.name + "地图");
   $("#map").setAttribute("aria-label", map.name + "小地图");
   $("#interaction-hint").textContent = map.id === "cabin" ? "抓住／松开扶手" : "开关门";
-  const carried = next.players.find((p) => p.id === session.id);
-  const usable = carried?.item && !carried.itemUsed && carried.space === "field" && (next.phase === "impact" || next.phase === "warning");
-  const itemDef = carried?.item ? itemById[carried.item] : null;
-  $("#use-item").hidden = !usable;
-  $("#use-item span").textContent = itemDef?.icon || "";
-  $("#use-item").setAttribute("aria-label", "使用道具：" + (itemDef?.name || ""));
-  $("#item-hint").hidden = !usable;
-  $("#item-hint > span").textContent = itemDef ? "使用" + itemDef.name : "";
   $("#dock-panel").hidden = next.phase !== "lobby";
   if (next.phase === "lobby") {
     const host = session.id === next.hostId;
@@ -1103,6 +1095,14 @@ function updateSignal(local, me) {
 function updateHUD() {
   const own = state?.players.find((p) => p.id === session?.id);
   if (!own) return;
+  // The carried item: shown while it can still be used this round.
+  const usable = own.item && !own.itemUsed && own.alive && own.space === "field" && (state.phase === "impact" || state.phase === "warning");
+  const itemDef = own.item ? itemById[own.item] : null;
+  $("#use-item").hidden = !usable;
+  $("#use-item span").textContent = itemDef?.icon || "";
+  $("#use-item").setAttribute("aria-label", "使用道具：" + (itemDef?.name || ""));
+  $("#item-hint").hidden = !usable;
+  $("#item-hint > span").textContent = itemDef ? "使用" + itemDef.name : "";
   const waiting = own.spectating && state.mapKind === "field";
   const watching = waiting && following;
   const me = cameraPlayer();
