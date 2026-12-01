@@ -1,4 +1,5 @@
 import {releasingChute, VOLLEY_SECONDS} from "./storm-variants.js";
+import { machineTime } from "./pressure.js";
 import { lostAt } from "./ground-collapse.js";
 import { releaseUnsupportedRubble } from "./panels.js";
 import {
@@ -267,7 +268,8 @@ export function stepDebris(game, map, dt) {
   releaseUnsupportedRubble(game);
   const isSlide = game.disaster === "landslide" && game.phase === "impact";
   if (isSlide) {
-    const volley = Math.floor(game.elapsed / VOLLEY_SECONDS) + 1;
+    // Cycle rounds release volleys on a clock that speeds up with pressure.
+    const volley = Math.floor(machineTime(game, game.elapsed) / VOLLEY_SECONDS) + 1;
     if (game.falls < volley) emitSlide(game, map, game.falls++);
   }
   for (const b of game.debris) {

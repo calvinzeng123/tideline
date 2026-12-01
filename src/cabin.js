@@ -1,3 +1,4 @@
+import { machineTime } from "./pressure.js";
 // Cabin-local axes: right, up, aft. Metres and seconds throughout.
 export const CABIN_ID = "flight-cabin";
 export const CABIN_Y = 12, CABIN_WIDTH = 7.2, CABIN_LENGTH = 23;
@@ -127,7 +128,7 @@ export function updateCabin(game,dt) {
   const c=game.cabin;
   if(game.phase==="warning") {c.t=-game.remaining;return;}
   if(game.phase!=="impact") return;
-  c.t=game.elapsed;
+  c.t=machineTime(game,game.elapsed);
   const plan=schedules.get(c);
   for(const e of plan) {
     if(c.t+1e-7>=e.fall) {

@@ -1,3 +1,4 @@
+import { pulseClock } from "./pressure.js";
 // A storm cell commits to a strip of the island before it arrives. The room publishes
 // those strips once chosen, so a roof, doorway or hillside can offer temporary cover.
 export const localWeather = Object.freeze({
@@ -16,7 +17,7 @@ const empty = [];
 const period = 9;
 const lead = 3.9;
 const firstWarning = 3;
-function makeEvent(game, map, player, index, cycle) {
+function makeEvent(game, map, player, index, cycle, start = firstWarning + cycle * period, warn = lead) {
   const kind = game.disaster, h = game.hazard, def = localWeather[kind];
   const x = player.x, z = player.z;
   const ground = map.groundHeight(x,z);
@@ -49,7 +50,7 @@ function makeEvent(game, map, player, index, cycle) {
   return {kind, id: cycle*MAX_LOCAL_EVENTS+index, targetPart, x,y,z, dx:Math.cos(angle),dz:Math.sin(angle),
     radius:roof && kind!=="tsunami" ? Math.min(2.45,def.radius) : def.radius,
     length:roof && kind!=="tsunami" ? Math.min(6,def.length) : def.length,
-    start:firstWarning+cycle*period, lead, duration:def.duration,
+    start, lead:warn, duration:def.duration,
     ceiling:roof ? ceiling : null, ...(kind==="tsunami" ? {peak: Math.min(24,Math.max(19.5,(h.amplitude ?? 9)*2.24))} : {})};
 }
 export function updateLocalWeather(game,map) {
@@ -57,6 +58,8 @@ export function updateLocalWeather(game,map) {
   if (game.phase!=="impact" || game.collapse || !localWeather[kind]) return;
   const age=game.elapsed-firstWarning;
   if (age<0) return;
+  const pressure = Number.isFinite(game.pressure) ? game.pressure : null;
+  if (pressure != null) return pressuredCells(game, map, h, kind, age, pressure);
   const cycle=Math.floor(age/period);
   if (cycle!==schedules.get(h)) {
     schedules.set(h,cycle);
@@ -72,6 +75,26 @@ export function updateLocalWeather(game,map) {
   if (!h.localEvents?.length) return;
   if (age-cycle*period>lead+localWeather[kind].duration) h.localEvents=[];
   else h.localTime=game.elapsed;
+}
+// Cycle rounds: cells arrive every 9 s at first and every 4 s at the end, with a shorter
+// warning. Unfinished cells stay alive alongside the new ones.
+function pressuredCells(game, map, h, kind, age, pressure) {
+  const clock = pulseClock(age, Math.max(1, game.duration - firstWarning), game.stage, period, 4);
+  const warn = lead - 1.3 * pressure;
+  const t = game.elapsed;
+  const live = (h.localEvents ?? []).filter(e => t < e.start + e.lead + e.duration);
+  if (clock.index !== schedules.get(h)) {
+    schedules.set(h, clock.index);
+    const events = [...live];
+    let index = 0;
+    for (const player of game.players ?? empty) {
+      if (!player.alive || player.spectating || player.space==="safe" || events.length>=MAX_LOCAL_EVENTS) continue;
+      if (events.some(e=>e.start===firstWarning+clock.last && Math.hypot(e.x-player.x,e.z-player.z)<3 && Math.abs(e.y-player.y)<2)) continue;
+      events.push(makeEvent(game,map,player,index++,clock.index,firstWarning+clock.last,warn));
+    }
+    h.localEvents = events;
+  } else h.localEvents = live;
+  if (h.localEvents.length) h.localTime = t;
 }
 export function eventPhase(e,t) {
   return (t-e.start-e.lead)/e.duration;

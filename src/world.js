@@ -1,3 +1,4 @@
+import { machineTime } from "./pressure.js";
 import { createEvolvingView } from "./evolving-view.js";
 import { CABIN_ID,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,cabinFloorAt,cabinPose,cabinWalkHeight } from "./cabin.js";
 import {createCabinView} from "./cabin-view.js";
@@ -675,7 +676,7 @@ function createAirWorld(canvas, seed, quality, flight) {
     const cabin=state.cabin;
     const cabinTime=(cabin?.t ?? 0) + (state.phase==="impact" || state.phase==="warning" ? sinceSnapshot : 0);
     if (inCabin) plane.update(cabin,cabinTime,clock);
-    else plane.update(flightFrame(state.flight,seed,t),clock);
+    else plane.update(flightFrame(state.flight,seed,machineTime(state,t)),clock);
     const players=state.players.filter(p=>p.space==="field" && !p.spectating);
     const gone=inCabin ? (x,z)=>!Number.isFinite(cabinFloorAt(cabin,x,z)) : ()=>false;
     actors.update(dt,state,view,players,gone,clock);

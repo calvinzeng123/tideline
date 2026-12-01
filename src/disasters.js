@@ -1,6 +1,9 @@
 import { boreLevelAt, localWeatherForces, updateLocalWeather } from "./evolving-hazards.js";
 import { surveyRunout } from "./runout.js";
 import {aftershockSource, nearestVortex, quakeMotionAt, slideLane, VOLLEY_SECONDS} from "./storm-variants.js";
+import { pulseClock, severity, timeAtPressure, warpedTime } from "./pressure.js";
+// Cycle rounds publish a pressure from 0 to 1; other rounds keep the original fixed tuning.
+const pressureOf = (game) => (Number.isFinite(game.pressure) ? game.pressure : null);
 // Shared by the authority and renderer. Distances are metres, time is seconds.
 export const DISASTERS = Object.freeze([
   "tsunami",
@@ -330,13 +333,26 @@ export function hailCoverageAt(h, x, z) {
 
 function lightning(game, map) {
   const h = game.hazard,
-    interval = 3.35 + randomAt(game.seed, 200) * 0.55,
+    P = pressureOf(game),
+    calm = 3.35 + randomAt(game.seed, 200) * 0.55;
+  let group, sinceGroup, interval, lead;
+  if (P == null) {
+    interval = calm;
     group = Math.floor(game.elapsed / interval);
-  const sinceGroup = game.elapsed - group * interval;
-  const double = h.variant === "double-strike";
+    sinceGroup = game.elapsed - group * interval;
+    lead = 1.9;
+  } else {
+    // Under pressure the gap between discharges shrinks from the calm cadence to about 1.5 s.
+    const clock = pulseClock(game.elapsed, game.duration, game.stage, calm, 1.5);
+    group = clock.index;
+    sinceGroup = game.elapsed - clock.last;
+    interval = calm + (1.5 - calm) * P;
+    lead = Math.min(1.9, 0.62 * interval);
+  }
+  const double = h.variant === "double-strike" && interval >= 3.2;
   const sequence = double && sinceGroup >= 2.23 ? 1 : 0;
   const id = double ? group * 2 + sequence : group;
-  const time = sinceGroup - (sequence ? 2.85 : 1.9);
+  const time = sinceGroup - (sequence ? 2.85 : lead);
   const sw = game.seed ^ (game.stage * 917);
   if (!h.strike || h.strike.group !== group) {
     // After the first leader forms, its attachment point stays fixed until discharge.
@@ -361,7 +377,7 @@ function lightning(game, map) {
       sequence,
       x: target.x + Math.cos(angle) * offset,
       z: target.z + Math.sin(angle) * offset,
-      radius: 8.0 + randomAt(sw, group + 91) * 1.8,
+      radius: (8.0 + randomAt(sw, group + 91) * 1.8) * (P == null ? 1 : 0.9 + 0.45 * P),
       time: -2,
     };
   }
@@ -382,8 +398,12 @@ export function updateHazard(game, map) {
   if (h.variant === undefined)
     h.variant = hazardVariant(game.seed, game.stage, game.disaster);
   const warningFraction = active ? 1 : clamp(t / game.duration, 0, 1);
+  const P = pressureOf(game);
+  // Pressured rounds build without the closing fade: the final seconds are the harshest.
   h.intensity = active
-    ? Math.min(1, t / 2.8 + 0.2, Math.max(0.05, game.remaining / 3.6))
+    ? P == null
+      ? Math.min(1, t / 2.8 + 0.2, Math.max(0.05, game.remaining / 3.6))
+      : Math.min(1, t / 2.8 + 0.2) * severity(P)
     : warningFraction * 0.24;
   const spawn = map.SPAWN,
     phaseAngle = randomAt(game.seed, game.stage * 19) * Math.PI * 2;
@@ -416,6 +436,16 @@ export function updateHazard(game, map) {
       h.crest = active
         ? h.amplitude * drain
         : 1 + (h.amplitude - 1) * warningFraction;
+      if (P != null && active) {
+        // Waves keep arriving, closer together, over floodwater that only rises.
+        const waves = pulseClock(t, game.duration, game.stage, 13, 6);
+        h.water = h.amplitude * (0.3 + 0.8 * P);
+        h.crest = h.amplitude * (0.85 + 0.35 * P);
+        h.trailFront = start + h.speed * (t - waves.last);
+        h.trailCrest = waves.index ? h.amplitude * (0.7 + 0.4 * P) : 0;
+        h.returnCrest = 0;
+        h.backwash = false;
+      }
       break;
     }
     case "tornado": {
@@ -424,13 +454,16 @@ export function updateHazard(game, map) {
         dz = Math.sin(angle);
       const speed = 3.2 + randomAt(game.seed, 126) * 2.8;
       const offset = randomAt(game.seed, 127) * Math.PI * 2;
-      const time = active ? t : -(1 - warningFraction) * 10;
+      const time = active ? (P == null ? t : warpedTime(t, game.duration, game.stage)) : -(1 - warningFraction) * 10;
+      // A pressured vortex sweeps back and forth across the island on a quickening clock.
       const along =
-        (time - 9) * speed -
-        (time > 22
-          ? 2 * speed * (time - 22 - 2.5 * (1 - Math.exp(-(time - 22) / 2.5)))
-          : 0) +
-        5 * Math.sin(time * 0.35 + offset);
+        P != null
+          ? 30 * Math.sin(((time - 9) * speed) / 30) + 5 * Math.sin(time * 0.35 + offset)
+          : (time - 9) * speed -
+            (time > 22
+              ? 2 * speed * (time - 22 - 2.5 * (1 - Math.exp(-(time - 22) / 2.5)))
+              : 0) +
+            5 * Math.sin(time * 0.35 + offset);
       const cross =
         Math.sin(time * 0.22 + offset) * (4 + randomAt(game.seed, 128) * 7);
       h.radius =
@@ -440,11 +473,13 @@ export function updateHazard(game, map) {
       h.updraft = 50 + randomAt(game.seed, 131) * 12;
       h.twisterX = h.x = spawn.x + dx * along - dz * cross;
       h.twisterZ = h.z = spawn.z + dz * along + dx * cross;
-      if (h.variant === "satellite-vortex") {
+      if (P != null) h.radius *= 0.8 + 0.55 * P;
+      if (h.variant === "satellite-vortex" || (P != null && P >= 0.3)) {
         const orbit=phaseAngle+.23*time, arm=h.radius*1.27;
+        const size = P == null ? .41 : .35 + .35 * P;
         h.satellite = {x:h.x+Math.cos(orbit)*arm,z:h.z+Math.sin(orbit)*arm,
-          radius:h.radius*.41,peakWind:h.peakWind*.8,updraft:h.updraft*.76};
-      }
+          radius:h.radius*size,peakWind:h.peakWind*.8,updraft:h.updraft*.76};
+      } else delete h.satellite;
       break;
     }
     case "hail": {
@@ -462,7 +497,7 @@ export function updateHazard(game, map) {
         h.squall = { dx, dz, front, width: 15 + randomAt(game.seed, 219) * 5 };
       }
       h.hailRadius =
-        0.027 + (0.012 + randomAt(game.seed, 217) * 0.006) * stormPulse;
+        (0.027 + (0.012 + randomAt(game.seed, 217) * 0.006) * stormPulse) * (P == null ? 1 : 0.85 + 0.45 * P);
       h.hailSpeed = Math.sqrt(
         (8 * 917 * G * h.hailRadius) / (3 * 1.225 * 0.48),
       );
@@ -475,7 +510,7 @@ export function updateHazard(game, map) {
     }
     case "quake": {
       const range = 18 + randomAt(game.seed, 155) * 24;
-      const cycle = 3.6 + randomAt(game.seed, 156) * 1.5;
+      const cycle = (3.6 + randomAt(game.seed, 156) * 1.5) * (P == null ? 1 : 1.15 - 0.6 * P);
       const sourceX = spawn.x + Math.cos(phaseAngle) * range,
         sourceZ = spawn.z + Math.sin(phaseAngle) * range;
       h.quake = {
@@ -521,7 +556,13 @@ export function updateHazard(game, map) {
         width: 5 + 7 * randomAt(game.seed, 164),
       };
       const {branch, ...first} = surveyRunout(map,h.slide);
-      h.slide = h.variant === "split-chute" && branch
+      if (P != null) {
+        // Wider debris lanes as the slope keeps failing.
+        const widen = 0.8 + 0.9 * P;
+        first.width *= widen;
+        if (branch) branch.width *= widen;
+      }
+      h.slide = (h.variant === "split-chute" || (P != null && P >= 0.35)) && branch
         ? {...first, branch, activeLane:active ? slideLane(Math.floor(t/VOLLEY_SECONDS)) : 0}
         : first;
       break;
@@ -537,13 +578,16 @@ export function updateHazard(game, map) {
       const advect =
         (1.4 + 0.92 * randomAt(game.seed, 215)) *
         (1 + 0.38 * clamp(slope, -0.6, 0.6));
-      const length = active ? 3.8 + t * advect : 1 + 2.8 * warningFraction;
+      // Under pressure the front runs on a quickening clock.
+      const burn = active && P != null ? warpedTime(t, game.duration, game.stage) * 1.1 : t;
+      const length = active ? 3.8 + burn * advect : 1 + 2.8 * warningFraction;
       const smokeReach = origin.smoulders
-        ? Math.min(85, active ? 4 + t * advect * 3.8 : 4 * warningFraction)
+        ? Math.min(85, active ? 4 + burn * advect * 3.8 : 4 * warningFraction)
         : 0;
       h.fire = { x: origin.x, z: origin.z, dx, dz, length, spread: 2.6 + length * 0.32, smokeReach };
-      if (h.variant === "spot-fire" && active && t >= 8.5) {
-        const age = t - 8.5;
+      const spotAt = h.variant === "spot-fire" ? 8.5 : P != null ? timeAtPressure(0.35, game.duration, game.stage) : Infinity;
+      if (active && t >= spotAt) {
+        const age = t - spotAt;
         const site = emberLanding(game, map, origin, dx, dz, advect);
         if (site) {
           const length = 0.8 + age * advect * 0.72;

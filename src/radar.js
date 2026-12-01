@@ -1,3 +1,4 @@
+import { machineTime } from "./pressure.js";
 import {drawCabinRadar} from "./cabin-radar.js";
 import {CABIN_ID} from "./cabin.js";
 import {flightFrame,FLIGHT_SECTIONS} from "./flight.js";
@@ -213,7 +214,7 @@ export function radar(canvas) {
     }
     if (plan) drawFailures(plan);
     if (state.flight) {
-      const frame=flightFrame(state.flight,state.seed,state.phase==="impact"?state.elapsed:-1);
+      const frame=flightFrame(state.flight,state.seed,state.phase==="impact"?machineTime(state,state.elapsed):-1);
       ctx.save();
       ctx.beginPath();
       for (const section of FLIGHT_SECTIONS) {
