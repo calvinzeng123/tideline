@@ -6,6 +6,7 @@ import {
   cabinHandlePoint, cabinPose, cabinFragmentPose
 } from "./cabin.js";
 import { createFlightBackdrop } from "./flight-view.js";
+import { createTunnelBackdrop } from "./tunnel-view.js";
 
 const cream="#d6d9d2", trim="#8c9fa0", teal="#155567", charcoal="#24343c";
 const copper="#d48944", metal="#768990", amber="#ffb729";
@@ -277,12 +278,12 @@ function makeCracks(panel) {
   const g=new T.BufferGeometry();g.setAttribute("position",new T.BufferAttribute(p,3));return g;
 }
 
-function cabinBay(panel,primitive,m,textures) {
+function cabinBay(panel,primitive,m,textures,subway=false) {
   const part=new T.Group();part.position.set(panel.x,Y,panel.z);part.name="Cabin frame "+panel.id;
   const b=primitive.bag(),lit=primitive.bag(),printed=primitive.bag(),decal=primitive.bag(),alert=primitive.bag();
   const sign=Math.sign(panel.x), inX=x=>sign*x-panel.x,w=panel.w,d=panel.d,hh=d/2;
   shell(panel,b,lit,primitive);
-  bulkhead(panel,b,lit,decal,textures);wing(panel,b,primitive);
+  bulkhead(panel,b,lit,decal,textures);if(!subway)wing(panel,b,primitive);
   // Aluminium spars, underfloor cable race and acoustic honeycomb are visible through a break.
   b.box("#697c7e",0,-.095,0,w-.014,.155,d-.012);
   for(const z of [-hh+.065,-.65,.62,hh-.065]){
@@ -401,10 +402,11 @@ function looseModel(kind,primitive,m) {
   return box;
 }
 
-export function createCabinView(scene,seed) {
+export function createCabinView(scene,seed,kind="plane") {
+  const subway=kind==="subway";
   const root=new T.Group(),primitive=shapes(),textures=createTextures();
   scene.add(root);
-  const backdrop=createFlightBackdrop(scene);
+  const backdrop=subway ? createTunnelBackdrop(scene,Y) : createFlightBackdrop(scene);
   const solid=new T.MeshStandardMaterial({vertexColors:true,roughness:.67,metalness:.17,side:T.DoubleSide});
   const m={
     solid,carpet:new T.MeshStandardMaterial({map:textures.carpet,vertexColors:true,side:T.DoubleSide,roughness:.98,metalness:.02}),
@@ -413,12 +415,28 @@ export function createCabinView(scene,seed) {
     warn:new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,side:T.DoubleSide,toneMapped:false}),
     crack:new T.LineBasicMaterial({color:0x261d14,depthWrite:false}),
   };
-  const bays=CABIN_PANELS.map(p=>cabinBay(p,primitive,m,textures));
+  if(subway){
+    // Brushed steel shell, grey floor and blue bench seats under cold strip lights.
+    m.solid.color.set(0xc9d2dc);m.solid.metalness=.45;m.solid.roughness=.42;
+    m.carpet.color.set(0x5d646b);
+  }
+  const bays=CABIN_PANELS.map(p=>cabinBay(p,primitive,m,textures,subway));
   for(const bay of bays)root.add(bay.part);
+  if(subway){
+    // Grab poles down the aisle; each belongs to its bay so it falls with the floor.
+    const poleMat=new T.MeshStandardMaterial({color:0xe9edf1,metalness:.9,roughness:.2});
+    const poleGeo=new T.CylinderGeometry(.035,.035,3.3,8);
+    m.pole=poleMat;
+    for(const p of CABIN_PANELS){
+      const pole=new T.Mesh(poleGeo,poleMat);
+      pole.position.set(p.col ? -.55 : .55,1.65,0);
+      bays[p.id].part.add(pole);
+    }
+  }
   // Cabin luminaires keep the enclosed aisle lit after the overhead skin casts
   // its shadow. Three pools follow surviving fixtures, fading as the bus fails.
   const lights=[0,2,4].map((row,i)=>{
-    const light=new T.PointLight(i===1?0xffe0b1:0xffefdc,0,9,1.65);
+    const light=new T.PointLight(subway ? 0xe6f3ff : i===1?0xffe0b1:0xffefdc,0,9,1.65);
     root.add(light);return {row,light};
   });
   const loose=new Map();
@@ -427,7 +445,7 @@ export function createCabinView(scene,seed) {
   chips.count=0;chips.frustumCulled=false;root.add(chips);
   const dummy=new T.Object3D();
   function update(state,elapsed=state?.t??0,clock=elapsed) {
-    const pose=cabinPose(seed,elapsed);
+    const pose=cabinPose(seed,elapsed,kind);
     backdrop.update(clock,pose.pitch,pose.roll,pose.heave);
     const notices=state?.warnings||[], broken=state?.breaks||[];
     chips.count=0;

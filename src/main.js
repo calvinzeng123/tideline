@@ -4,7 +4,7 @@ import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js
 import { itemById } from "./items.js";
 import { shopHtml, shopAction, currentLoadout } from "./shop.js";
 import { spendItem } from "./wallet.js";
-import { CABIN_ID, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
+import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
 import {HAZARD_VARIANTS} from "./disasters.js";
@@ -154,11 +154,11 @@ let selectedGame = CABIN_ID;
 function showPlaylists(selection=selectedGame) {
   selectedGame=selection;
   const item=scenarioById[selection] || collapseEntry;
-  const flight=isFlightChallenge(selection), art=flight ? selection : selection===FAULT_COLLAPSE ? "quake" : selection;
+  const flight=isFlightChallenge(selection), art=selection===SUBWAY_ID ? CABIN_ID : flight ? selection : selection===FAULT_COLLAPSE ? "quake" : selection;
   const choiceGroup=(label,items)=>'<fieldset class="mission-group"><legend>'+label+'</legend>'+items.map(s=>
     '<button type="button" class="mission-choice" data-action="select-mission" data-id="'+s.id+'" aria-pressed="'+(s.id===selection)+'">'+s.title+'</button>').join("")+'</fieldset>';
   const html='<div class="mission-browser"><div class="mission-poster" style="background-image:url(/art/'+art+'.webp)"><span>'+item.english+'</span><strong>'+item.title+'</strong></div>'+
-    '<div class="mission-list">'+choiceGroup("客舱生存",[CABIN_CHALLENGE])+choiceGroup("飞行甲板",FLIGHT_CHALLENGES)+choiceGroup("自然灾害",scenarios)+choiceGroup("地形挑战",[collapseEntry])+'</div>'+
+    '<div class="mission-list">'+choiceGroup("车厢生存",[CABIN_CHALLENGE,scenarioById[SUBWAY_ID]])+choiceGroup("飞行甲板",FLIGHT_CHALLENGES)+choiceGroup("自然灾害",scenarios)+choiceGroup("地形挑战",[collapseEntry])+'</div>'+
     '<div class="mission-brief"><p>'+item.tip+'</p>'+botOption()+'<div class="modal-actions"><button class="button primary" data-action="launch-mission">开始单人</button><button class="button secondary" data-action="host-mission">与好友联机</button></div></div></div>';
   const scroll=body.querySelector(".mission-list")?.scrollTop || 0;
   show("选择玩法","行动大厅",html,"missions");
@@ -203,6 +203,7 @@ const poolGroups = [
   { title: "机翼机关", english: "FLIGHT DECK", items: FLIGHT_CHALLENGES.map((s) => ({ id: s.id, title: s.title, icon: s.icon, art: s.id, open: "mission" })) },
   { title: "解体与塌陷", english: "BREAKUP", items: [
     { id: CABIN_ID, title: CABIN_CHALLENGE.title, icon: CABIN_CHALLENGE.icon, art: CABIN_ID, open: "mission" },
+    { id: SUBWAY_ID, title: "地铁脱轨", icon: CABIN_CHALLENGE.icon, art: CABIN_ID, open: "mission" },
     { id: FAULT_COLLAPSE, title: collapseEntry.title, icon: "quake", art: "quake", open: "collapse" },
   ] },
 ];
@@ -532,7 +533,7 @@ function localScene(snapshot, player) {
 function currentMap(snapshot = state) {
   const player = cameraPlayer(snapshot);
   return player?.space === "safe" && snapshot.mapKind === "field"
-    ? getMap(snapshot.safeSeed, "safe") : getMap(snapshot.seed, snapshot.flight === CABIN_ID ? "cabin" : snapshot.flight ? "flight" : snapshot.mapKind);
+    ? getMap(snapshot.safeSeed, "safe") : getMap(snapshot.seed, isCabinRide(snapshot.flight) ? "cabin" : snapshot.flight ? "flight" : snapshot.mapKind);
 }
 function mapSummary() {
   return (
@@ -898,7 +899,7 @@ function announceDisaster(scene) {
 }
 function updateInteraction(map, me, local) {
   const button = $("#door-action");
-  if (local.flight === CABIN_ID) {
+  if (isCabinRide(local.flight)) {
     activeDoor=null;
     const held=me.holdPanel!=null;
     button.hidden=!me.alive || (!held && cabinHandleAt(local.cabin,me)==null);
@@ -930,7 +931,7 @@ function updateInteraction(map, me, local) {
   }
 }
 function interactDoor() {
-  if (!following && !modal.open && session && state?.flight === CABIN_ID && !$("#door-action").hidden) {
+  if (!following && !modal.open && session && isCabinRide(state?.flight) && !$("#door-action").hidden) {
     const player=cameraPlayer();
     if(player?.space==="field" && player.alive) {
       session.cabinHold(player.holdPanel==null);
@@ -1117,7 +1118,7 @@ function updateHUD() {
       document.querySelector('[data-action="' + action + '"]').hidden = !watching;
     }
     $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
-    $('[data-action="spectate-toggle"]').textContent = watching ? "返回安全岛" : state.flight === CABIN_ID ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
+    $('[data-action="spectate-toggle"]').textContent = watching ? "返回安全岛" : isCabinRide(state.flight) ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
     $('[data-action="spectate-toggle"]').disabled = !state.players.some((p) => !p.spectating && p.alive);
     renderWatchList(state, watching ? me : null);
   }
@@ -1178,8 +1179,8 @@ function updateHUD() {
     urgent = false,
     objectiveIcon = "flag";
   if (fromTower) {
-    objective = state.flight === CABIN_ID ? "高空客舱 · 等待下场" : state.flight ? "飞行甲板 · 等待下场" : "对岸 · " + getMap(state.seed,"field").name;
-    detail = (state.flight === CABIN_ID ? "舱内 " : state.flight ? "甲板上 " : "岛上 ") + state.players.filter((p) => p.space === "field" && p.alive).length + " 人　·　本阶段剩余 " + time + " 秒";
+    objective = isCabinRide(state.flight) ? "高空客舱 · 等待下场" : state.flight ? "飞行甲板 · 等待下场" : "对岸 · " + getMap(state.seed,"field").name;
+    detail = (isCabinRide(state.flight) ? "舱内 " : state.flight ? "甲板上 " : "岛上 ") + state.players.filter((p) => p.space === "field" && p.alive).length + " 人　·　本阶段剩余 " + time + " 秒";
   } else if (stopover) {
     objective = "安全岛 · 等待下一次传送";
     detail = "个人累计生还 " + (own.wins || 0) + " 次";
@@ -1198,7 +1199,7 @@ function updateHUD() {
   } else if (phase === "recovery") {
     objective = "撤离窗口已开启";
     detail = "等待小队前往下一岛";
-  } else if (local.flight === CABIN_ID && local.cabin && (phase==="impact" || phase==="warning")) {
+  } else if (isCabinRide(local.flight) && local.cabin && (phase==="impact" || phase==="warning")) {
     const cabin=local.cabin;
     const section=cabinPanelAt(me.x,me.z);
     const warning=cabin.warnings.find(w=>w.id===section);
@@ -1345,9 +1346,9 @@ function updateHUD() {
     drawAtlas(local, me.id, input.view.yaw);
     updateMapLegend(local, watching);
   }
-  if(local.flight === CABIN_ID) cabinSound(local,me,input.view.yaw,!watching && !input.view.reducedMotion);
+  if(isCabinRide(local.flight)) cabinSound(local,me,input.view.yaw,!watching && !input.view.reducedMotion);
   if(local.flight) deckSound(local,me,!watching && !input.view.reducedMotion);
-  weatherSound(local.flight===CABIN_ID && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t).ax)/12 + local.cabin.breaks.length*.045) : local.flight==="flight-gust" && phase==="impact" ? (flightFrame(local.flight,local.seed,machineTime(local,local.elapsed)).wind?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
+  weatherSound(isCabinRide(local.flight) && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t,local.cabin.kind).ax)/12 + local.cabin.breaks.length*.045) : local.flight==="flight-gust" && phase==="impact" ? (flightFrame(local.flight,local.seed,machineTime(local,local.elapsed)).wind?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
   coastalSound(local, me, map, input.view.yaw, $("#hazard-lens"), !input.view.reducedMotion);
   if (plan)
     groundSound(
@@ -1419,7 +1420,7 @@ function updateMapLegend(scene, watching) {
   legend.dataset.scene = key;
   const keys = entries.map(([color, label]) =>
     '<span class="hazard-map-key" style="--swatch:' + color + '">' + label + '</span>');
-  legend.innerHTML = '<span>▲ ' + (watching ? '跟随队员' : '自己') + '</span><span>● 队友</span>' + (scene.flight === CABIN_ID ? "<span>橙色斜纹 · 将脱落</span><span>暗蓝 · 缺口</span><span>蓝箭头 · 颠簸推力</span>" : scene.flight ? "<span>橙色 · 机关预警</span>" : "<span>▧ 建筑</span>") + keys.join("");
+  legend.innerHTML = '<span>▲ ' + (watching ? '跟随队员' : '自己') + '</span><span>● 队友</span>' + (isCabinRide(scene.flight) ? "<span>橙色斜纹 · 将脱落</span><span>暗蓝 · 缺口</span><span>蓝箭头 · 颠簸推力</span>" : scene.flight ? "<span>橙色 · 机关预警</span>" : "<span>▧ 建筑</span>") + keys.join("");
 }
 function atlas() {
   if (!session || !world || state.phase === "result") return;

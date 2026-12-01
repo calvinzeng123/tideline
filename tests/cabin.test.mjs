@@ -65,7 +65,8 @@ test("only current threats are public; both travel times give advance warning, a
   for (const duration of [26,42]) for(let seed=1;seed<=30;seed++) {
     const cabin=newCabin(duration,Math.imul(seed,98312419)), game={seed:33,cabin,phase:"impact",elapsed:0};
     const publicBlank=JSON.parse(JSON.stringify(cabin));
-    assert.deepEqual(Object.keys(publicBlank).sort(),["t","warnings","breaks","loose"].sort());
+    // The ride kind (plane or subway) is public; the breakup order is not.
+    assert.deepEqual(Object.keys(publicBlank).sort(),["kind","t","warnings","breaks","loose"].sort());
     assert.deepEqual(publicBlank.warnings,[]);assert.deepEqual(publicBlank.breaks,[]);
     const warned=new Map();
     for(let tick=0;tick<=duration*10;tick++){
@@ -206,4 +207,18 @@ test("in the cycle each wave goes for the most crowded bay, so nobody can camp",
   }
   assert.equal(next, other.id);
   assert.equal(cabinPanelAt(other.x, other.z), other.id);
+});
+
+test("the subway car rides with hard surges along the car rather than an aircraft roll", async () => {
+  const { cabinPose, SUBWAY_ID, isCabinRide } = await import("../src/cabin.js");
+  assert.ok(isCabinRide(SUBWAY_ID));
+  let maxSurge = 0, maxRoll = 0, planeRoll = 0;
+  for (let t = 0; t < 30; t += 0.05) {
+    const s = cabinPose(9, t, "subway"), p = cabinPose(9, t);
+    maxSurge = Math.max(maxSurge, Math.abs(s.az));
+    maxRoll = Math.max(maxRoll, Math.abs(s.roll));
+    planeRoll = Math.max(planeRoll, Math.abs(p.roll));
+  }
+  assert.ok(maxSurge > 3.5, "surge " + maxSurge);
+  assert.ok(maxRoll < planeRoll * 0.6);
 });

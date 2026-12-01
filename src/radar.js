@@ -1,6 +1,6 @@
 import { machineTime } from "./pressure.js";
 import {drawCabinRadar} from "./cabin-radar.js";
-import {CABIN_ID} from "./cabin.js";
+import {CABIN_ID, isCabinRide} from "./cabin.js";
 import {flightFrame,FLIGHT_SECTIONS} from "./flight.js";
 import {localWeather} from "./evolving-hazards.js";
 import {
@@ -207,7 +207,7 @@ export function radar(canvas) {
     ctx.stroke();
   }
   return (state, selfId, yaw) => {
-    if (state.flight === CABIN_ID) return drawCabinRadar(ctx,size,state,selfId,yaw);
+    if (isCabinRide(state.flight)) return drawCabinRadar(ctx,size,state,selfId,yaw);
     const key = (state.flight || state.mapKind) + "/" + state.seed;
     if (key !== currentKey) build(state, key);
     const collapse = state.mapKind === "field" ? state.collapse : null,

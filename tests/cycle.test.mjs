@@ -11,7 +11,7 @@ import {
 } from "../src/pressure.js";
 import { CYCLE_POOL, drawCycleStage, newCycleDeck } from "../src/cycle-deck.js";
 import { DISASTERS } from "../src/disasters.js";
-import { FLIGHT_CHALLENGES, CABIN_CHALLENGE } from "../src/flight.js";
+import { FLIGHT_CHALLENGES, CABIN_CHALLENGE, SUBWAY_CHALLENGE } from "../src/flight.js";
 import { FAULT_COLLAPSE } from "../src/practice-fields.js";
 import { SUITABLE_THEMES } from "../src/campaign.js";
 
@@ -61,9 +61,9 @@ test("warnings shorten as the cycle goes on", () => {
 });
 
 test("the pool mixes every disaster, flight machine, cabin breakup and collapse", () => {
-  const expected = [...DISASTERS, ...FLIGHT_CHALLENGES.map((f) => f.id), CABIN_CHALLENGE.id, FAULT_COLLAPSE];
+  const expected = [...DISASTERS, ...FLIGHT_CHALLENGES.map((f) => f.id), CABIN_CHALLENGE.id, SUBWAY_CHALLENGE.id, FAULT_COLLAPSE];
   assert.deepEqual([...CYCLE_POOL].sort(), expected.sort());
-  assert.equal(CYCLE_POOL.length, 18);
+  assert.equal(CYCLE_POOL.length, 19);
 });
 
 function seeded(seed) {
@@ -75,9 +75,10 @@ test("each shuffled deck deals every item once, never repeating across a reshuff
   const random = seeded(7);
   const deck = newCycleDeck();
   const dealt = [];
-  for (let i = 0; i < 18 * 4; i++) dealt.push(drawCycleStage(deck, random));
+  const n = CYCLE_POOL.length;
+  for (let i = 0; i < n * 4; i++) dealt.push(drawCycleStage(deck, random));
   for (let k = 0; k < 4; k++) {
-    const pass = dealt.slice(k * 18, k * 18 + 18).map((s) => s.pick);
+    const pass = dealt.slice(k * n, k * n + n).map((s) => s.pick);
     assert.deepEqual([...pass].sort(), [...CYCLE_POOL].sort());
   }
   for (let i = 1; i < dealt.length; i++) assert.notEqual(dealt[i].pick, dealt[i - 1].pick);

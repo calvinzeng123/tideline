@@ -1,4 +1,4 @@
-import { CABIN_ID, CABIN_Y, cabinArrival, cabinBodyContact, cabinBreachLoad, cabinCeilingAt,
+import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_Y, cabinArrival, cabinBodyContact, cabinBreachLoad, cabinCeilingAt,
   cabinConstrain, cabinFloorAt, cabinHandleAt, cabinHandlePoint, cabinWalkHeight,
   newCabin, updateCabin } from "./cabin.js";
 import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flightContact, isFlightChallenge } from "./flight.js";
@@ -78,7 +78,7 @@ function setMap(game, seed, kind, collapseChallenge = false, flight = null) {
   game.seed = Number(seed) >>> 0;
   game.mapKind = kind;
   game.flight = flight;
-  game.cabin = flight===CABIN_ID ? newCabin(game.mode==="classic" ? CLASSIC_IMPACT_SECONDS : IMPACT_SECONDS,freshSeed()) : null;
+  game.cabin = isCabinRide(flight) ? newCabin(game.mode==="classic" ? CLASSIC_IMPACT_SECONDS : IMPACT_SECONDS,freshSeed(),false,flight===SUBWAY_ID ? "subway" : "plane") : null;
   const home = kind === "safe" ? game.safeWorld : null;
   Object.defineProperty(game, "map", {
     value: home?.map ?? getMap(game.seed, game.cabin ? "cabin" : flight ? "flight" : kind),
@@ -321,7 +321,7 @@ function arrive(game) {
   game.pressure = cycle ? roundBase(game.stage) : null;
   // Breakup times are scheduled on the cabin's own clock, which runs faster as pressure rises.
   if (cycle && game.cabin)
-    game.cabin = newCabin(warpedTime(CLASSIC_IMPACT_SECONDS, CLASSIC_IMPACT_SECONDS, game.stage), freshSeed(), true);
+    game.cabin = newCabin(warpedTime(CLASSIC_IMPACT_SECONDS, CLASSIC_IMPACT_SECONDS, game.stage), freshSeed(), true, game.cabin.kind);
   respawnTeam(game);
   resetItems(game);
   enterPhase(game, "unknown", UNKNOWN_SECONDS);

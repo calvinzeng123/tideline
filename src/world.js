@@ -1,6 +1,6 @@
 import { machineTime } from "./pressure.js";
 import { createEvolvingView } from "./evolving-view.js";
-import { CABIN_ID,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,cabinFloorAt,cabinPose,cabinWalkHeight } from "./cabin.js";
+import { CABIN_ID,SUBWAY_ID,isCabinRide,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,cabinFloorAt,cabinPose,cabinWalkHeight } from "./cabin.js";
 import {createCabinView} from "./cabin-view.js";
 import { createFlightView } from "./flight-view.js";
 import { flightFrame } from "./flight.js";
@@ -662,7 +662,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
 }
 
 function createAirWorld(canvas, seed, quality, flight) {
-  const inCabin=flight===CABIN_ID;
+  const inCabin=isCabinRide(flight), subway=flight===SUBWAY_ID;
   const map=getMap(seed,inCabin ? "cabin" : "flight");
   const renderer = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:"high-performance"});
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -680,7 +680,14 @@ function createAirWorld(canvas, seed, quality, flight) {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.normalBias=.035;
   scene.add(sun,sun.target);
-  const plane = inCabin ? createCabinView(scene,seed) : createFlightView(scene);
+  if (subway) {
+    // Underground: no sky, dim fill, the car's own strip lights carry the scene.
+    scene.background = new THREE.Color(0x0b0d10);
+    scene.fog = new THREE.FogExp2(0x0b0d10, .018);
+    sun.intensity = .35;
+    scene.children.filter((o) => o.isHemisphereLight).forEach((h) => { h.intensity = .55; });
+  }
+  const plane = inCabin ? createCabinView(scene,seed,subway ? "subway" : "plane") : createFlightView(scene);
   const actors = createActors(scene,camera,map,canvas);
   const items = createItemView(scene, map);
   const openedAt=performance.now();
@@ -729,7 +736,7 @@ function createAirWorld(canvas, seed, quality, flight) {
     camera.position.lerp(overview,blend);
     aim.copy(actors.look).lerp(focus,blend);
     if (inCabin && !view.reducedMotion) {
-      const pose=cabinPose(seed,cabinTime);
+      const pose=cabinPose(seed,cabinTime,cabin?.kind);
       // The shell is our reference frame. The viewer's head lags the cabin motion.
       camera.position.x+=pose.ax*.009;
       camera.position.y-=pose.heave*.10;

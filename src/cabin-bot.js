@@ -54,7 +54,7 @@ export function cabinBotInput(game,p, toggleHold) {
   if (target<0) return {x:0,z:0,jump:false,sprint:false};
   const bay=CABIN_PANELS[target];
   const spot=aisleSpot(bay,p.slot);
-  const force=game.phase==="impact" ? cabinPose(game.seed,cabin.t) : {ax:0,az:0};
+  const force=game.phase==="impact" ? cabinPose(game.seed,cabin.t,cabin.kind) : {ax:0,az:0};
   // Move behind the trolley's line of travel without stepping into an adjacent gap.
   for(const body of cabin.loose){
     if (Math.abs(body.y-p.y) > 2 || Math.hypot(body.vx,body.vz)<1.5) continue;

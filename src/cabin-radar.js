@@ -66,7 +66,7 @@ export function drawCabinRadar(ctx, size, state, selfId, yaw) {
   }
 
   if (cabin && state.phase==="impact") {
-    const force = cabinPose(state.seed,time);
+    const force = cabinPose(state.seed,time,state.cabin?.kind);
     const strength = Math.hypot(force.ax,force.az);
     if (strength > 1.2) {
       const angle = Math.atan2(force.az*sz,force.ax*sx);

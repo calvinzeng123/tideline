@@ -5,7 +5,7 @@ import { obstaclePresent } from "./structures.js";
 import { failureAt, visibleGround, tileIndex, cellCenter } from "./ground-collapse.js";
 import { wildfireExposureAt, waterHeightAt } from "./disasters.js";
 import { flightDeckHeight, flightFrame, flightContact } from "./flight.js";
-import { CABIN_ID } from "./cabin.js";
+import { CABIN_ID, isCabinRide } from "./cabin.js";
 import { cabinBotInput } from "./cabin-bot.js";
 import { localThreatAt } from "./evolving-hazards.js";
 
@@ -225,7 +225,7 @@ export function createBotController(game) {
       if (clock < member.due && previousPhase === game.phase && inputs.has(p.id)) continue;
       member.due = clock + .17 + p.slot * .018;
       member.clock = clock;
-      const move = game.flight === CABIN_ID ? cabinBotInput(game,p,toggleCabinHold)
+      const move = isCabinRide(game.flight) ? cabinBotInput(game,p,toggleCabinHold)
         : game.flight ? flightInput(game,p,member) : islandInput(game,p,member,clock);
       if (move.jump) member.lastJump = clock;
       member.x = move.x;

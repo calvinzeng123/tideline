@@ -25,7 +25,13 @@ export const CABIN_CHALLENGE = Object.freeze({
   line: "气流把行李甩入过道，地板和舱壁随颠簸逐段脱落。",
   tip: "沿过道移动。脚下亮起橙灯时，离开这段地板。靠近黄色扶手可抓稳，最后要留在仍与机身相连的舱段。",
 });
-export const isFlightChallenge = id => ids.has(id) || id === CABIN_CHALLENGE.id;
+export const SUBWAY_CHALLENGE = Object.freeze({
+  id: "subway-car", title: "地铁脱轨", english: "SUBWAY DERAIL", icon: "cabin",
+  action: "抓紧立柱，看地板裂缝换到还连着的车厢段",
+  line: "列车在隧道里急刹又猛冲，车厢地板一段段脱落，人群往哪里挤，哪里就先塌。",
+  tip: "急刹时人会往车头冲，急加速往车尾滑，靠近扶手抓稳。脚下亮起橙灯就立刻换段，别和大家挤在一起。",
+});
+export const isFlightChallenge = id => ids.has(id) || id === CABIN_CHALLENGE.id || id === SUBWAY_CHALLENGE.id;
 
 // One top skin follows these stations exactly. Overlapping wing roots join
 // the spine at the same elevation, so a capsule never catches a hidden step.

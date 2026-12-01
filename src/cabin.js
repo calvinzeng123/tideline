@@ -1,6 +1,9 @@
 import { machineTime } from "./pressure.js";
 // Cabin-local axes: right, up, aft. Metres and seconds throughout.
 export const CABIN_ID = "flight-cabin";
+// The subway car shares the cabin's bays, rails and breakup physics with its own ride.
+export const SUBWAY_ID = "subway-car";
+export const isCabinRide = (id) => id === CABIN_ID || id === SUBWAY_ID;
 export const CABIN_Y = 12, CABIN_WIDTH = 7.2, CABIN_LENGTH = 23;
 export const CABIN_CEILING = CABIN_Y + 3.35;
 const W = CABIN_WIDTH / 2, D = CABIN_LENGTH / 5, G = 9.81;
@@ -42,7 +45,8 @@ export function cabinHandleAt(cabin,p) {
 }
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const phase = (seed,n) => ((Math.imul(seed^n,2654435761)>>>0)/4294967296)*2*Math.PI;
-export function cabinPose(seed,t) {
+export function cabinPose(seed,t,kind="plane") {
+  if(kind==="subway") return subwayPose(seed,t);
   const p=phase(seed,23), q=phase(seed,109);
   // Progressive roll and pitch, plus a shorter vertical gust superimposed on a long swell.
   const envelope=.22+.78*clamp((t+.6)/3.2,0,1);
@@ -57,6 +61,19 @@ export function cabinPose(seed,t) {
     ax:-gravity*Math.sin(roll)*Math.cos(pitch),
     az:gravity*Math.sin(pitch),
     ay:G-gravity*Math.cos(roll)*Math.cos(pitch)};
+}
+// A train in a tunnel: hard braking and acceleration surges along the car, sway on
+// curves and short rail-joint jolts. Positive az pushes towards the rear.
+function subwayPose(seed,t) {
+  const p=phase(seed,23), q=phase(seed,109);
+  const envelope=.25+.75*clamp((t+.6)/3,0,1);
+  const cycle=6.1+((seed>>>5)%7)*.18, local=((t%cycle)+cycle)%cycle;
+  const brake=4.4*Math.exp(-(((local-1.2)/.45)**2)) - 3.6*Math.exp(-(((local-4.1)/.6)**2));
+  const surge=envelope*(brake+1.1*Math.sin(.9*t+p));
+  const roll=envelope*(.085*Math.sin(1.25*t+q)+.035*Math.sin(3.1*t+p));
+  const jolt=Math.sin(9.7*t+p)*Math.exp(-((((t*1.7)%2.3-.2)/.08)**2));
+  const heave=envelope*(.05*Math.sin(5.2*t+q)+.12*jolt);
+  return {roll,pitch:surge*.006,heave,ax:-G*Math.sin(roll),az:surge,ay:envelope*1.6*jolt};
 }
 export function cabinBreachLoad(c,x,y,z) {
   let ax=0,az=0;
@@ -106,7 +123,7 @@ function huntBay(c, plan, players) {
 }
 // `hunting`: in the cycle the next bay to go is chosen when its warning starts, picking
 // the most crowded bay that can drop without cutting the cabin in two. Nobody can camp.
-export function newCabin(duration, secret, hunting = false) {
+export function newCabin(duration, secret, hunting = false, kind = "plane") {
   let n=secret>>>0;
   const choose=items=>{
     n=(Math.imul(n,1664525)+1013904223)>>>0;
@@ -133,7 +150,7 @@ export function newCabin(duration, secret, hunting = false) {
   function item(id,kind,x,y,z,locked=false) {
     return {id,kind,x,y,z,vx:0,vy:0,vz:0,yaw:id*.79,rz:0,spin:0,locked};
   }
-  const cabin={t:-8,warnings:[],breaks:[],loose:[
+  const cabin={kind,t:-8,warnings:[],breaks:[],loose:[
     item(0,"cart",0,CABIN_Y+.525,-6.8),
     item(1,"case",2.32,CABIN_Y+2.42,4.8,true),
     item(2,"case",-2.32,CABIN_Y+2.42,-4.8,true),
@@ -155,7 +172,7 @@ export function updateCabin(game,dt) {
     }
   }
   c.warnings=plan.filter(e=>e.at<=c.t && c.t+1e-7<e.fall);
-  const pose=cabinPose(game.seed,c.t);
+  const pose=cabinPose(game.seed,c.t,c.kind);
   for(const body of c.loose) stepLoose(c,body,pose,dt);
   c.loose=c.loose.filter(b=>b.y>CABIN_Y-18);
   return pose;

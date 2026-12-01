@@ -1,5 +1,5 @@
 import { DISASTERS } from "./disasters.js";
-import { CABIN_CHALLENGE, FLIGHT_CHALLENGES } from "./flight.js";
+import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, SUBWAY_CHALLENGE } from "./flight.js";
 import { FAULT_COLLAPSE } from "./practice-fields.js";
 import { SUITABLE_THEMES } from "./campaign.js";
 
@@ -8,6 +8,7 @@ export const CYCLE_POOL = Object.freeze([
   ...DISASTERS,
   ...FLIGHT_CHALLENGES.map((f) => f.id),
   CABIN_CHALLENGE.id,
+  SUBWAY_CHALLENGE.id,
   FAULT_COLLAPSE,
 ]);
 
