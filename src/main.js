@@ -1,4 +1,4 @@
-import { machineTime } from "./pressure.js";
+import { machineTime, pressureLabel } from "./pressure.js";
 import { CABIN_ID, CABIN_PANELS, cabinPanelAt, cabinHandleAt, cabinPose } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
@@ -191,77 +191,34 @@ function showDisasterEntry(id, preferredForm = "variant") {
     "guide",
   );
 }
-$("#cards").innerHTML = scenarios
+// The cycle's card pool, grouped for the lobby. Each card opens its guide and single practice.
+const poolGroups = [
+  { title: "自然灾害", english: "NATURE", items: scenarios.map((s) => ({ id: s.id, title: s.title, icon: s.icon, art: s.id, open: "scenario" })) },
+  { title: "机翼机关", english: "FLIGHT DECK", items: FLIGHT_CHALLENGES.map((s) => ({ id: s.id, title: s.title, icon: s.icon, art: s.id, open: "mission" })) },
+  { title: "解体与塌陷", english: "BREAKUP", items: [
+    { id: CABIN_ID, title: CABIN_CHALLENGE.title, icon: CABIN_CHALLENGE.icon, art: CABIN_ID, open: "mission" },
+    { id: FAULT_COLLAPSE, title: collapseEntry.title, icon: "quake", art: "quake", open: "collapse" },
+  ] },
+];
+$("#pool").innerHTML = poolGroups
   .map(
-    (s, i) =>
-      '<button class="card" data-scenario="' +
-      s.id +
-      '" aria-label="查看' +
-      s.title +
-      '避险方法"><span class="card-photo" style="background-image:url(/art/' +
-      s.id +
-      '.webp)"></span><span class="card-top"><i class="card-type">' +
-      icon(s.icon) +
-      '</i></span><span class="card-bottom"><span><strong>' +
-      s.title +
-      "</strong><small>" +
-      s.english +
-      '</small></span><span class="card-id"><em>D / </em>0' +
-      (i + 1) +
-      "</span></span></button>",
+    (group) =>
+      '<div class="pool-group"><div class="pool-title"><strong>' + group.title + "</strong><small>" + group.english +
+      " · " + group.items.length + "</small></div><div class=\"pool-items\">" +
+      group.items
+        .map(
+          (item) =>
+            '<button class="pool-item" data-pool="' + item.open + '" data-id="' + item.id + '" aria-label="查看' + item.title +
+            '的躲法"><span class="pool-photo" style="background-image:url(/art/' + item.art + '.webp)"></span>' +
+            icon(item.icon) + "<span>" + item.title + "</span></button>",
+        )
+        .join("") +
+      "</div></div>",
   )
   .join("");
-const gallery = $("#cards");
-function scrollCatalog(direction) {
-  const card = gallery.querySelector(".card");
-  if (card)
-    gallery.scrollBy({
-      left:
-        direction *
-        (card.offsetWidth + parseFloat(getComputedStyle(gallery).gap)),
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
-    });
-}
-function updateCatalogButtons() {
-  const first = gallery.firstElementChild;
-  if (first)
-    $("#active-number").textContent = String(
-      1 +
-        Math.round(
-          gallery.scrollLeft /
-            (first.offsetWidth + parseFloat(getComputedStyle(gallery).gap)),
-        ),
-    ).padStart(2, "0");
-  $("#previous-card").disabled = gallery.scrollLeft < 3;
-  $("#next-card").disabled =
-    gallery.scrollLeft + gallery.clientWidth >= gallery.scrollWidth - 3;
-}
-$("#previous-card").onclick = () => scrollCatalog(-1);
-$("#next-card").onclick = () => scrollCatalog(1);
-gallery.addEventListener("scroll", updateCatalogButtons, { passive: true });
-window.addEventListener("resize", updateCatalogButtons);
-requestAnimationFrame(updateCatalogButtons);
 drawIcons();
 updateSoundButton();
 
-const openingPicker = $("#opening-field");
-for (const [kind, field] of Object.entries(practiceFields)) {
-  const group = document.createElement("optgroup");
-  group.label = field.mapName + " · " + scenarioById[kind].title;
-  group.append(new Option("常规 · " + scenarioById[kind].title, "standard:" + kind), new Option(HAZARD_VARIANTS[field.variant].name, kind));
-  openingPicker.append(group);
-}
-const flightOptions = document.createElement("optgroup");
-flightOptions.label = "模型飞机 · 甲板挑战";
-for (const item of FLIGHT_CHALLENGES) flightOptions.append(new Option(item.title,item.id));
-openingPicker.append(flightOptions);
-openingPicker.add(new Option("高空客舱 · 客舱解体", CABIN_ID));
-openingPicker.add(new Option("赤岩矿镇 · 地块塌陷挑战", FAULT_COLLAPSE));
-openingPicker.onchange = () => session?.setOpeningField?.(openingPicker.value || null);
-$("#double-hazards").onchange = (e) =>
-  session?.setDoubleHazards(e.target.checked);
 let releasePortrait, drawAtlas;
 function clearPortrait() {
   releasePortrait?.();
@@ -347,7 +304,7 @@ function guide() {
           "</small></div></div>",
       )
       .join("") +
-      "<p>电脑使用 WASD 或方向键移动，Shift 奔跑，空格跳跃，拖动画面环顾，靠近门按 E 开关。手机用摇杆移动，滑动画面转向，在设置里可移动按键、调整大小。</p><p>登岛后有 15 秒观察地形。常规灾害揭晓后，首两站有 8 秒预警。航程越往后越紧，第七站只有 5 秒。海水会淹没街道和低层房间，山火沿火线蔓延，龙卷风会卷起附近的物体。打开小地图能看到本轮灾情。</p><p>经典生存每站独立计分，出局后在安全岛观战。七岛远征连续经过七站，在倒地队友身边停留 3 秒可以救援。</p>",
+      "<p>电脑使用 WASD 或方向键移动，Shift 奔跑，空格跳跃，拖动画面环顾，靠近门按 E 开关。手机用摇杆移动，滑动画面转向，在设置里可移动按键、调整大小。</p><p>每回合从 18 种灾害和机关里随机抽一种。自然灾害登岛后有 15 秒观察地形，再给几秒预警，回合越往后预警越短（8 秒起，最少 4 秒）。</p><p>冲击阶段每一秒都比上一秒难：海水只涨不退、风柱越转越快、落雷越来越密，中段会叠加雷暴或冰雹，最后 10 秒是「绝境」。撑到倒计时归零就赢下本回合；全员出局或只剩一人时提前结算。出局后在安全岛观战，下一回合重新上场。</p>",
     "guide",
   );
 }
@@ -535,6 +492,17 @@ function stageIcons(history = [], stage = 0, completed = 0) {
       "</span>"
     );
   }).join("");
+}
+// Round pressure for the HUD: a bar that fills toward the final ten seconds.
+function pressureMeter(next) {
+  const p = Number.isFinite(next.pressure) ? next.pressure : 0;
+  const label = next.phase === "impact" ? pressureLabel(p, next.remaining) : next.phase === "warning" ? "预警" : "观察";
+  const final = label === "绝境";
+  return (
+    '<b class="pressure-label' + (final ? " final" : "") + '">' + label + "</b>" +
+    '<span class="pressure-bar" role="meter" aria-label="灾害压力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+    Math.round(p * 100) + '"><i style="width:' + (p * 100).toFixed(1) + "%" + '"></i></span>'
+  );
 }
 function cameraPlayer(snapshot = state) {
   const own = snapshot.players.find((p) => p.id === session?.id);
@@ -731,7 +699,8 @@ function processState(next) {
     announceDisaster(next);
   }
   $("#cycle-track").hidden = map.mapKind === "safe";
-  $("#cycle-track").innerHTML = stageIcons(
+  $("#cycle-track").classList.toggle("pressure-track", Boolean(next.cycle));
+  $("#cycle-track").innerHTML = next.cycle ? pressureMeter(next) : stageIcons(
     next.history,
     next.stage,
     next.completed,
@@ -743,25 +712,9 @@ function processState(next) {
   $("#dock-panel").hidden = next.phase !== "lobby";
   if (next.phase === "lobby") {
     const host = session.id === next.hostId;
-    $("#mode-pick")
-      .querySelectorAll("button")
-      .forEach((b) => {
-        b.disabled = !host || next.publicMatch || (b.dataset.mode === "expedition" && next.players.length > 4);
-        b.setAttribute("aria-pressed", String(b.dataset.mode === next.mode));
-      });
-    $("#mode-pick").hidden = Boolean(next.publicMatch);
-    const extra = $("#double-hazards");
-    extra.parentElement.hidden = next.publicMatch || next.mode !== "classic";
-    extra.disabled = !host;
-    extra.checked = Boolean(next.doubleHazards);
-    const privateRoom = Boolean(session.code && !next.publicMatch);
-    $("#opening-field-label").hidden = !privateRoom;
-    openingPicker.disabled = !host;
-    openingPicker.value = next.openingField || "";
-    $("#dock-mode-description").hidden = privateRoom;
     $("#dock-mode-description").textContent =
       next.mode === "classic"
-        ? "每岛独立结算，生还后返回码头。"
+        ? "每回合随机一种灾害，越到最后越凶。"
         : "连续穿越七岛，可以靠近队友救援。";
 
     $("#dock-roster").textContent = !session.code
@@ -1013,14 +966,15 @@ function showIslandOutcome(next) {
       : "");
   const names = report.survivorNames || [],
     mine = report.survivors.includes(session.id);
+  const lastOne = names.length === 1 && report.total > 1;
   $("#outcome-title").textContent = mine
-    ? (isFlightChallenge(report.disaster) ? "飞行挑战生还" : "本岛生还")
+    ? (lastOne ? "最后一人生还" : isFlightChallenge(report.disaster) ? "飞行挑战生还" : "本回合生还")
     : names.length
-      ? "小队已撤离"
-      : "本岛全员出局";
+      ? (lastOne ? names[0] + " 撑到了最后" : "小队已撤离")
+      : "本回合没有赢家";
   $("#outcome-members").textContent = names.length
     ? "生还者　" + names.join("、")
-    : "全队将在下一座岛重新出发";
+    : "全员出局，下一回合会更难";
   const outcomeKey = [session.id, next.safeSeed ?? next.seed, report.round].join("/");
   if (mine && read("last-win", "") !== outcomeKey) {
     save("last-win", outcomeKey);
@@ -1104,7 +1058,7 @@ function updateHUD() {
   if (waiting) {
     $("#observer-label").textContent = watching ? "跟随观战" : "安全岛";
     $("#spectate-call").textContent = watching ? me.name : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
-    $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination;
+    $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination || Boolean(state.cycle);
     for (const action of ["spectate-prev","spectate-next"]) {
       document.querySelector('[data-action="' + action + '"]').hidden = !watching;
     }
@@ -1135,7 +1089,7 @@ function updateHUD() {
       ? "群岛救援队　/　集合点"
       : "第 " +
         state.stage +
-        " / 7 站　" +
+        (state.cycle ? " 回合　" : " / 7 站　") +
         (labels[phase] || "") +
         "　" +
         Math.floor(time / 60) +
@@ -1459,9 +1413,12 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("click", (e) => {
-  const card = e.target.closest("[data-scenario]");
+  const card = e.target.closest("[data-pool]");
   if (card) {
-    showDisasterEntry(card.dataset.scenario);
+    const { pool, id } = card.dataset;
+    if (pool === "scenario") showDisasterEntry(id);
+    else if (pool === "collapse") showCollapseEntry();
+    else showPlaylists(id);
     return;
   }
   const action = e.target.closest("[data-action]")?.dataset.action;

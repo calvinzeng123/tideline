@@ -2101,3 +2101,150 @@ dialog.editing-touch.placing-touch {
   #modal:has(.mission-browser) .modal-top{margin-bottom:8px}
   .hero-actions{flex-wrap:wrap}.hero-actions .primary{min-width:0}
 }
+
+/* V13 lobby: pressure curve and card pool */
+.pressure-curve {
+  padding: 24px var(--gutter) 6px;
+  background: #121817;
+}
+.curve-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  border: 1px solid var(--line);
+}
+.curve-steps li {
+  display: grid;
+  gap: 2px;
+  padding: 14px 18px;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(90deg, #cdff6908, #cdff6914);
+}
+.curve-steps li:nth-child(2) {
+  background: linear-gradient(90deg, #ffb35c14, #ffb35c24);
+}
+.curve-steps li.final {
+  border-right: 0;
+  background: linear-gradient(90deg, #ff5a4a24, #ff5a4a3a);
+}
+.curve-steps small {
+  font: 600 12px var(--display);
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+.curve-steps strong {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+}
+.curve-steps li:first-child strong { color: var(--lime); }
+.curve-steps li:nth-child(2) strong { color: #ffc27a; }
+.curve-steps li.final strong { color: #ff8a7a; }
+.curve-steps span {
+  font-size: 13px;
+  color: #c9d2cd;
+}
+.curve-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pool-hint {
+  font-size: 13px;
+  color: var(--muted);
+}
+.pool {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 9fr) minmax(150px, 2.6fr);
+  gap: 18px;
+}
+.pool-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.pool-title strong { font-size: 15px; letter-spacing: 0.06em; }
+.pool-title small {
+  font: 600 12px var(--display);
+  letter-spacing: 0.15em;
+  color: #8f9c95;
+}
+.pool-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.pool-item {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid #4b5853;
+  transition: border-color 0.2s;
+}
+.pool-item:hover { border-color: var(--lime); }
+.pool-item svg { width: 14px; height: 14px; color: var(--lime); }
+.pool-photo {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
+  filter: saturate(0.85);
+}
+.pool-photo:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #0c121180 0%, #0c1211e6 75%);
+}
+.footer-link { margin: 0; padding: 0; font-size: 12px; }
+#cycle-track.pressure-track {
+  align-items: center;
+  gap: 8px;
+}
+#cycle-track .pressure-label {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--lime);
+  min-width: 2.6em;
+}
+#cycle-track .pressure-label.final {
+  color: #ff8a7a;
+  animation: pressure-pulse 0.9s ease-in-out infinite alternate;
+}
+#cycle-track .pressure-bar {
+  display: block;
+  width: 150px;
+  height: 6px;
+  background: #1a2421cc;
+  border: 1px solid #6a7c6988;
+}
+#cycle-track .pressure-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--lime), #ffc27a 55%, #ff6a55);
+  background-size: 150px 100%;
+}
+@keyframes pressure-pulse { to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  #cycle-track .pressure-label.final { animation: none; }
+}
+@media (max-width: 900px) {
+  .pool { grid-template-columns: 1fr; }
+  .curve-steps { grid-template-columns: 1fr; }
+  .curve-steps li { border-right: 0; border-bottom: 1px solid var(--line); }
+  .curve-steps li.final { border-bottom: 0; }
+  .hero-actions { flex-wrap: wrap; }
+}

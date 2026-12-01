@@ -45,29 +45,21 @@
           <div class="hero-shade"></div>
           <div class="hero-content">
             <div class="eyebrow">
-              <span class="slants"></span>MULTIPLAYER SURVIVAL
+              <span class="slants"></span>ENDLESS DISASTER CYCLE
             </div>
             <h1>TIDELINE</h1>
-            <h2>潮界<span class="title-slash"> / </span>未知群岛</h2>
+            <h2>潮界<span class="title-slash"> / </span>灾变轮回</h2>
             <p id="hero-line">
-              进入颠簸的高空客舱，从开裂的地板撤到完整舱段。也可以选择机翼上的巨球与摆锤，或登岛追踪火线与浪头。
+              每回合随机一种灾害，越到最后越没有落脚的地方。撑到倒计时归零，或者成为最后一个站着的人。
             </p>
             <div class="hero-actions">
-              <button class="button primary" data-action="playlists"><i data-icon="grid"></i>选择玩法</button>
-              <button class="button secondary" data-action="match">
-                <i data-icon="play"></i>快速匹配</button
-              ><button class="button secondary" data-action="create">
-                <i data-icon="users"></i>创建联机房间
-              </button>
+              <button class="button primary" data-action="match"><i data-icon="play"></i>开始轮回</button>
+              <button class="button secondary" data-action="create"><i data-icon="users"></i>开房邀请好友</button>
+              <button class="button secondary" data-action="join"><i data-icon="enter"></i>输入房间码</button>
             </div>
             <div class="lobby-shortcuts">
-              <button class="solo-link" data-action="join">
-                <i data-icon="enter"></i>用房间码加入</button
-              ><button class="solo-link" data-action="solo">
-                <i data-icon="play"></i>单人进入安全岛
-              </button><label class="home-bots"><input type="checkbox" data-bots> 单人加入 3 名 BOT</label><button class="solo-link" data-action="replay">
-                <i data-icon="play"></i>实机破坏回放
-              </button>
+              <button class="solo-link" data-action="solo"><i data-icon="play"></i>单人练习轮回</button>
+              <label class="home-bots"><input type="checkbox" data-bots> 加入 3 名 BOT</label>
             </div>
           </div>
           <div class="place">
@@ -76,29 +68,27 @@
           </div>
           <div class="hero-ticks" aria-hidden="true"></div>
         </section>
+        <section class="pressure-curve" aria-labelledby="curve-heading">
+          <div class="section-head">
+            <h2 id="curve-heading"><i class="section-mark"></i>一回合怎么变难 <small>PRESSURE</small></h2>
+          </div>
+          <ol class="curve-steps">
+            <li><small>开场</small><strong>起势</strong><span>一处灾源，有时间看清地形</span></li>
+            <li><small>中段</small><strong>扩张</strong><span>灾害更多、更快、更大，叠加雷暴或冰雹</span></li>
+            <li class="final"><small>最后 10 秒</small><strong>绝境</strong><span>几乎占满全图，只剩最后的落脚点</span></li>
+          </ol>
+          <p class="curve-note">回合越往后，起步压力越高、预警越短。全员出局或只剩一人时，本回合提前结算。</p>
+        </section>
         <section class="scenarios" aria-labelledby="scenario-heading">
           <div class="section-head">
-            <h2 id="scenario-heading">
-              <i class="section-mark"></i>灾害图鉴 <small>FIELD GUIDE</small>
-            </h2>
-            <div class="catalog-controls">
-              <button id="previous-card" aria-label="上一组灾害">‹</button>
-              <div class="scenario-counter">
-                <span id="active-number">01</span> <b>/</b> 07
-              </div>
-              <button id="next-card" aria-label="下一组灾害">›</button>
-            </div>
+            <h2 id="scenario-heading"><i class="section-mark"></i>轮回里会遇到 <small>18 CARDS</small></h2>
+            <span class="pool-hint">点开查看躲法和单项练习</span>
           </div>
-          <div
-            class="cards"
-            id="cards"
-            role="group"
-            aria-label="灾害生存图鉴"
-          ></div>
+          <div class="pool" id="pool"></div>
         </section>
         <footer>
-          <span><i data-icon="network"></i>经典生存最多 12 人同场</span
-          ><span>TIDELINE<span class="footer-divider">/</span>V12.0</span>
+          <span><i data-icon="network"></i>每个房间最多 12 人同场</span><button class="solo-link footer-link" data-action="replay"><i data-icon="play"></i>实机破坏回放</button
+          ><span>TIDELINE<span class="footer-divider">/</span>V13.0</span>
         </footer>
       </main>
       <main id="game" hidden>
@@ -159,27 +149,6 @@
             <div class="dock-line">
               <small>安全岛码头</small><span id="dock-roster"></span>
             </div>
-            <div id="mode-pick" role="group" aria-label="玩法模式">
-              <button
-                data-action="choose-mode"
-                data-mode="classic"
-                aria-pressed="true"
-              >
-                经典生存</button
-              ><button
-                data-action="choose-mode"
-                data-mode="expedition"
-                aria-pressed="false"
-              >
-                七岛远征
-              </button>
-            </div>
-            <label class="double-setting"
-              ><input id="double-hazards" type="checkbox" />启用双灾轮次</label
-            >
-            <label id="opening-field-label" hidden>首站
-              <select id="opening-field" aria-label="房间首站"><option value="">随机发现</option></select>
-            </label>
             <p id="dock-mode-description"></p>
             <div class="dock-actions">
               <button
