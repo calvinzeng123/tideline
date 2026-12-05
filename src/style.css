@@ -2502,3 +2502,75 @@ dialog p.setup-note {
     display: none;
   }
 }
+
+/* ---- Obstacle courses: the warden's tool tray ---- */
+.course-tools {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 9px;
+  background: #1b130cd9;
+  border: 1px solid #e8b64a80;
+  border-top: 3px solid #e8b64a;
+  backdrop-filter: blur(5px);
+  max-width: min(96vw, 860px);
+}
+.course-tools[hidden] { display: none; }
+.course-energy {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  color: #f1d58a;
+}
+.course-energy b { font: 700 15px var(--display); letter-spacing: .06em; }
+.course-energy span { height: 8px; background: #3b2c1c; overflow: hidden; }
+.course-energy i { display: block; height: 100%; background: linear-gradient(90deg, #e8b64a, #ffe38a); transform-origin: left; }
+.course-energy em { font: 600 14px var(--mono); font-style: normal; color: #fff3cf; min-width: 70px; text-align: right; }
+.course-traps {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(64px, 1fr));
+  gap: 6px;
+}
+.course-traps button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 6px 4px 5px;
+  background: #2c2015;
+  color: #f4e7c8;
+  border: 1px solid #6c5333;
+  cursor: pointer;
+}
+.course-traps button[aria-pressed="true"] {
+  background: #e8b64a;
+  color: #1b130c;
+  border-color: #fff0c0;
+}
+.course-traps button:disabled { opacity: .42; cursor: not-allowed; }
+.course-traps kbd {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font: 600 10px var(--mono);
+  opacity: .7;
+}
+.course-traps .trap-icon { font-size: 22px; line-height: 1.1; }
+.course-traps b { font: 600 13px var(--body); }
+.course-traps small { font: 600 11px var(--mono); opacity: .8; }
+.course-traps small::after { content: " 能量"; font-family: var(--body); }
+.course-help { margin: 0; font-size: 12px; color: #d9c79f; text-align: center; }
+body.warden #world { cursor: crosshair; }
+body.warden .mobile-controls, body.warden #stick { display: none; }
+@media (max-width: 720px) {
+  .course-traps { grid-template-columns: repeat(5, minmax(52px, 1fr)); }
+  .course-traps b { font-size: 11px; }
+}
+#outcome-members.course-ranking { white-space: pre-line; text-align: left; font-family: var(--mono); font-size: 13px; }

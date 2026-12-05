@@ -4,6 +4,8 @@ import { CABIN_ID,SUBWAY_ID,isCabinRide,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,CABIN_P
 import {createCabinView} from "./cabin-view.js";
 import { createFlightView } from "./flight-view.js";
 import { flightFrame } from "./flight.js";
+import { courseFrame, isCourse } from "./course.js";
+import { createCourseView } from "./course-view.js";
 import {quakeMotionAt} from "./storm-variants.js";
 import { faultSurface } from "./fault-surface.js";
 import { groundEffects } from "./ground-effects.js";
@@ -248,7 +250,7 @@ function createActors(scene, camera, map, canvas) {
           ? null
           : map.ceilingHeight(base.x, base.z, base.y, state.destroyed);
         const withinShelter = roof !== null && base.y + 1.45 < roof;
-        const dist = insideCabin ? 2.55 : map.id === "flight" ? 8.0 : withinShelter ? 1.35 : 5.75,
+        const dist = insideCabin ? 2.55 : map.course ? 6.6 : map.id === "flight" ? 8.0 : withinShelter ? 1.35 : 5.75,
           offset = insideCabin ? .38 : withinShelter ? 0.26 : 0.63;
         desired.set(
           camFocus.x -
@@ -340,6 +342,7 @@ function createActors(scene, camera, map, canvas) {
 }
 
 export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "field", fractured = false, flight = null } = {}) {
+  if (isCourse(flight)) return createCourseWorld(canvas, seed, quality, flight);
   if (flight) return createAirWorld(canvas, seed, quality, flight);
   const map = getMap(seed,mapKind),
     theme = islandThemes[map.region ?? map.id];
@@ -764,4 +767,108 @@ function createAirWorld(canvas, seed, quality, flight) {
     disposeTree(scene); sun.shadow.map?.dispose(); renderer.resetState(); renderer.dispose();
   }
   return {update,resize,setQuality,dispose,ready:Promise.resolve()};
+}
+
+// The obstacle courses: the same actors and items as the islands, over a course view.
+// A warden looks down on the castle from above instead of following a runner.
+function createCourseWorld(canvas, seed, quality, id) {
+  const map = getMap(seed, id);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(64, 1, 0.1, 1600);
+  const castle = id === "course-castle";
+  const sky = new THREE.TextureLoader().load("/fx/day-cape.webp");
+  sky.mapping = THREE.EquirectangularReflectionMapping;
+  sky.colorSpace = THREE.SRGBColorSpace;
+  scene.background = sky;
+  scene.backgroundIntensity = castle ? 0.85 : 1;
+  scene.fog = new THREE.Fog(castle ? 0xa9b9bf : 0xbcd8e6, 160, 620);
+  scene.add(new THREE.HemisphereLight(0xe4f3ff, 0x6b6a5f, castle ? 1.55 : 1.8));
+  const sun = new THREE.DirectionalLight(castle ? 0xffd9a8 : 0xfff0d6, castle ? 2.7 : 3);
+  sun.castShadow = true;
+  Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 220 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias = 0.04;
+  scene.add(sun, sun.target);
+  const view3d = createCourseView(scene, id);
+  const actors = createActors(scene, camera, map, canvas);
+  const items = createItemView(scene, map);
+  const L = view3d.layout;
+  let width = 0, height = 0, clock = 0, lastSample = null, sinceSample = 0, disposed = false;
+  const top = new THREE.Vector3(), aim = new THREE.Vector3(), ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -L.floorY), hit = new THREE.Vector3(), ndc = new THREE.Vector2();
+  function resize() {
+    const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
+    if (w === width && h === height) return;
+    width = w; height = h;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  function setQuality(mode) {
+    const low = mode === "low" || (mode === "auto" && matchMedia("(pointer:coarse)").matches);
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, low ? 1 : 1.7));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    const size = low ? 1024 : 2048;
+    if (sun.shadow.mapSize.width !== size) { sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    sun.shadow.mapSize.set(size, size);
+    width = 0;
+    resize();
+  }
+  setQuality(quality);
+  function update(dt, state, view) {
+    if (disposed) return;
+    resize();
+    clock += dt;
+    const sample = state.phase + "/" + state.elapsed;
+    if (sample !== lastSample) { lastSample = sample; sinceSample = 0; }
+    else sinceSample = Math.min(0.075, sinceSample + dt);
+    const t = (state.course?.t ?? 0) + sinceSample;
+    const frame = courseFrame(id, state.course, t);
+    view3d.update(frame, state, clock);
+    const players = state.players.filter((p) => p.space === "field" && !p.spectating);
+    actors.update(dt, state, view, players, () => false, clock, items.dress);
+    items.update(state, dt);
+    const warden = state.course?.warden && state.course.warden === view.selfId;
+    if (warden) {
+      // Top-down: look at the panned spot from high above, turned by the view's yaw.
+      const pan = view.pan || { x: 0, z: -60 };
+      const yaw = view.yaw || 0, zoom = view.zoom || 1;
+      const reach = 30 * zoom;
+      top.set(pan.x + Math.sin(yaw) * reach * 0.42, L.floorY + reach * 1.25, pan.z + Math.cos(yaw) * reach * 0.42);
+      camera.position.lerp(top, 1 - Math.exp(-dt * 8));
+      aim.set(pan.x, L.floorY, pan.z);
+      camera.lookAt(aim);
+    } else camera.lookAt(actors.look);
+    const focus = warden ? aim : actors.look;
+    sun.position.set(focus.x - 30, focus.y + 60, focus.z - 36);
+    sun.target.position.copy(focus);
+    renderer.render(scene, camera);
+  }
+  // Where on the course floor a click lands.
+  function pick(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    return ray.ray.intersectPlane(plane, hit) ? { x: hit.x, z: hit.z } : null;
+  }
+  // Screen position of a world point, for labels over traps.
+  function project(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, visible: v.z < 1 };
+  }
+  function dispose() {
+    disposed = true;
+    actors.dispose();
+    view3d.dispose();
+    sky.dispose();
+    disposeTree(scene);
+    sun.shadow.map?.dispose();
+    renderer.resetState();
+    renderer.dispose();
+  }
+  return { update, resize, setQuality, dispose, pick, project, ready: Promise.resolve() };
 }

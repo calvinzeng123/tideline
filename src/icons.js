@@ -31,6 +31,7 @@ const paths = {
   copy: '<rect x="8" y="8" width="12" height="13" rx="1"/><path d="M16 6V3H3v14h3"/>',
   close: '<path d="m5 5 14 14m0-14L5 19"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  castle: '<path d="M3 21V9h3V6h3v3h2V4h2v5h2V6h3v3h3v12h-6v-5a2 2 0 0 0-4 0v5z"/>',
   flag: '<path d="M5 21V3q4-3 8 0t8 0v10q-4 3-8 0t-8 0"/>',
   heart: '<path d="M12 20 4 12C-2 3 8 0 12 7c4-7 14-4 8 5z"/>',
   jump: '<path d="m6 10 6-6 6 6m-6-5v11M4 20h16"/>',

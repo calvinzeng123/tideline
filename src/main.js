@@ -32,7 +32,8 @@ import { visibleGround, failureAt } from "./ground-collapse.js";
 import { radar } from "./radar.js";
 import { nearbyThreat, relativeBearing } from "./threat-cues.js";
 import { hazardTitle, hazardTip, hazardAdvice, mapHazardKeys } from "./field-guidance.js";
-import { getMap } from "./terrain.js";
+import { getMap, airKind } from "./terrain.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame } from "./course.js";
 import { SIGNALS } from "./crew-signals.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -164,11 +165,11 @@ let selectedGame = CABIN_ID;
 function showPlaylists(selection=selectedGame) {
   selectedGame=selection;
   const item=scenarioById[selection] || collapseEntry;
-  const flight=isFlightChallenge(selection), art=selection===SUBWAY_ID ? CABIN_ID : flight ? selection : selection===FAULT_COLLAPSE ? "quake" : selection;
+  const flight=isFlightChallenge(selection)||isCourse(selection), art=selection===SUBWAY_ID ? CABIN_ID : flight ? selection : selection===FAULT_COLLAPSE ? "quake" : selection;
   const choiceGroup=(label,items)=>'<fieldset class="mission-group"><legend>'+label+'</legend>'+items.map(s=>
     '<button type="button" class="mission-choice" data-action="select-mission" data-id="'+s.id+'" aria-pressed="'+(s.id===selection)+'">'+s.title+'</button>').join("")+'</fieldset>';
   const html='<div class="mission-browser"><div class="mission-poster" style="background-image:url(/art/'+art+'.webp)"><span>'+item.english+'</span><strong>'+item.title+'</strong></div>'+
-    '<div class="mission-list">'+choiceGroup("车厢生存",[CABIN_CHALLENGE,scenarioById[SUBWAY_ID]])+choiceGroup("飞行甲板",FLIGHT_CHALLENGES)+choiceGroup("自然灾害",scenarios)+choiceGroup("地形挑战",[collapseEntry])+'</div>'+
+    '<div class="mission-list">'+choiceGroup("闯关玩法",Object.values(COURSE_INFO))+choiceGroup("车厢生存",[CABIN_CHALLENGE,scenarioById[SUBWAY_ID]])+choiceGroup("飞行甲板",FLIGHT_CHALLENGES)+choiceGroup("自然灾害",scenarios)+choiceGroup("地形挑战",[collapseEntry])+'</div>'+
     '<div class="mission-brief"><p>'+item.tip+'</p>'+botOption()+'<div class="modal-actions"><button class="button primary" data-action="launch-mission">开始单人</button><button class="button secondary" data-action="host-mission">与好友联机</button></div></div></div>';
   const scroll=body.querySelector(".mission-list")?.scrollTop || 0;
   show("选择玩法","行动大厅",html,"missions");
@@ -211,6 +212,7 @@ function showDisasterEntry(id, preferredForm = "variant") {
 // a room in an online game, choose a random cycle or one map, then start.
 const entry = (s, art = s.id) => ({ id: s.id, title: s.title, icon: s.icon, art, line: s.action, tip: s.tip });
 const mapGroups = [
+  { title: "闯关玩法", items: Object.values(COURSE_INFO).map((s) => entry(s)) },
   { title: "自然灾害", items: scenarios.map((s) => entry(s)) },
   { title: "机翼机关", items: FLIGHT_CHALLENGES.map((s) => entry(s)) },
   { title: "解体与塌陷", items: [entry(CABIN_CHALLENGE), entry(scenarioById[SUBWAY_ID], CABIN_ID), entry(collapseEntry, "quake")] },
@@ -267,7 +269,7 @@ function startSetup() {
   const pick = setup.pick, solo = setup.mode === "solo";
   if (!pick) connect(solo ? "solo" : "create");
   else if (pick === FAULT_COLLAPSE) solo ? connect("solo", "", "quake", "collapse") : connect("create", "", pick);
-  else if (isFlightChallenge(pick)) solo ? connect("solo", "", pick, "standard") : connect("create", "", pick);
+  else if (isFlightChallenge(pick) || isCourse(pick)) solo ? connect("solo", "", pick, "standard") : connect("create", "", pick);
   else solo ? connect("solo", "", pick, setup.form) : connect("create", "", setup.form === "standard" ? "standard:" + pick : pick);
 }
 drawIcons();
@@ -582,7 +584,7 @@ function localScene(snapshot, player) {
 function currentMap(snapshot = state) {
   const player = cameraPlayer(snapshot);
   return player?.space === "safe" && snapshot.mapKind === "field"
-    ? getMap(snapshot.safeSeed, "safe") : getMap(snapshot.seed, isCabinRide(snapshot.flight) ? "cabin" : snapshot.flight ? "flight" : snapshot.mapKind);
+    ? getMap(snapshot.safeSeed, "safe") : getMap(snapshot.seed, snapshot.flight ? airKind(snapshot.flight) : snapshot.mapKind);
 }
 function mapSummary() {
   return (
@@ -775,6 +777,8 @@ function processState(next) {
   $(".radar").setAttribute("aria-label", "展开" + map.name + "地图");
   $("#map").setAttribute("aria-label", map.name + "小地图");
   $("#interaction-hint").textContent = map.id === "cabin" ? "抓住／松开扶手" : "开关门";
+  // Courses have no doors: drop the E hint there.
+  for (const el of [$("#interaction-hint"), $("#interaction-hint").previousElementSibling]) el.hidden = Boolean(map.course);
   $("#dock-panel").hidden = next.phase !== "lobby";
   if (next.phase === "lobby") {
     const host = session.id === next.hostId;
@@ -1067,8 +1071,32 @@ function spectator(state, direction = 0) {
   spectatorTarget = chosen.id;
   return chosen;
 }
+function showCourseOutcome(next, report) {
+  const c = report.course, info = COURSE_INFO[c.id], castle = c.id === CASTLE_ID;
+  const mine = report.survivors.includes(session.id), first = report.survivorNames[0];
+  $("#outcome-place").textContent = report.sceneName + " · " + info.title + " · 第 " + report.round + " 回合";
+  $("#outcome-title").textContent = castle
+    ? (c.verdict === "runners"
+      ? (mine ? "你闯过了古堡！下回合由你操控" : first + " 闯到了王座")
+      : (c.wardenId === session.id ? "你守住了古堡！" : (c.wardenName || "古堡机关") + " 守住了古堡"))
+    : (first ? (mine ? "冲线第一！" : first + " 夺得第一") : "这回合没人冲线");
+  const time = (r) => r.time != null ? r.time.toFixed(1) + " s" : r.out ? "出局 · " + r.progress + " m" : "检查点 " + r.cp + " · " + r.progress + " m";
+  const members = $("#outcome-members");
+  members.classList.add("course-ranking");
+  members.textContent = c.ranking.slice(0, 8).map((r) => r.place + ". " + r.name + "　" + time(r) + (r.falls ? "　落水/倒下 " + r.falls : "")).join("\n") +
+    (castle ? "\n操控者 · " + (c.wardenName || "古堡机关") + "　布下 " + c.traps + " 个机关" : "");
+  const outcomeKey = [session.id, next.safeSeed ?? next.seed, report.round, c.id].join("/");
+  const entered = c.ranking.some((r) => r.id === session.id) || c.wardenId === session.id;
+  const points = entered ? (mine ? 25 : 8) : 0;
+  const wallet = loadWallet();
+  creditRound(wallet, outcomeKey, points);
+  saveWallet(wallet);
+  $("#outcome-points").textContent = points ? "+" + points + " 积分　·　共 " + wallet.points : "";
+}
 function showIslandOutcome(next) {
   const report = next.lastOutcome;
+  $("#outcome-members").classList.remove("course-ranking");
+  if (report.course) return showCourseOutcome(next, report);
   $("#outcome-place").textContent =
     report.sceneName +
     " · " +
@@ -1120,6 +1148,10 @@ function causeText(cause) {
       overboard:"跌出机翼",
       flood:"涨潮淹没",
       "cabin-fall":"坠出客舱",
+      "course-splash":"落水",
+      "course-spikes":"踩中地刺",
+      "course-anvil":"被落锤砸中",
+      "course-hit":"被机关击倒",
     }[cause] || scenarioById[cause]?.title || "受伤"
   );
 }
@@ -1275,6 +1307,9 @@ function updateHUD() {
   } else if (phase === "recovery") {
     objective = "撤离窗口已开启";
     detail = "等待小队前往下一岛";
+  } else if (isCourse(local.flight) && local.course && (phase === "impact" || phase === "warning")) {
+    ({ objective, distance, detail, urgent } = courseHud(local, me, time));
+    objectiveIcon = COURSE_INFO[local.flight].icon;
   } else if (isCabinRide(local.flight) && local.cabin && (phase==="impact" || phase==="warning")) {
     const cabin=local.cabin;
     const section=cabinSection(me.z);
@@ -1441,6 +1476,8 @@ function updateHUD() {
         " ms"
       : "";
   updateSignal(local, me);
+  if (isCourse(local.flight)) courseEvents(local);
+  courseToolPanel(local, me);
   if (currentDialog === "roster") paintRoster();
   drawMap(local, me.id, input.view.yaw);
   if (currentDialog === "atlas" && drawAtlas) {
@@ -1473,12 +1510,153 @@ function updateHUD() {
       input.view.yaw,
     );
 }
+// ---- Obstacle courses: HUD lines, event banners and the warden's tools ----
+function courseRank(c, id, players) {
+  const key = (p) => { const r = c.runners[p.id]; return r.finishedAt != null ? -1e6 + r.finishedAt : r.out ? 1e6 - (5 - r.best) : r.best; };
+  const field = players.filter((p) => c.runners?.[p.id]);
+  const mine = field.find((p) => p.id === id);
+  return mine ? 1 + field.filter((p) => key(p) < key(mine)).length : 0;
+}
+function courseHud(local, me, time) {
+  const c = local.course, L = courseLayout(c.id), rec = c.runners?.[me.id], castle = c.id === CASTLE_ID;
+  const wardenName = c.warden ? local.players.find((p) => p.id === c.warden)?.name || "操控者" : "古堡机关";
+  let objective = "", distance = "", detail = "", urgent = false;
+  if (c.warden === me.id) {
+    const kind = trapById[courseTools.kind];
+    objective = local.phase === "warning"
+      ? "布置阶段：选好机关，点击地面放置。挑战者还被关在城门后"
+      : "看准挑战者的位置，点击机关触发（每次 " + FIRE_COST + " 能量）";
+    distance = local.phase === "warning" ? time + " s" : "";
+    detail = "当前：" + (kind ? kind.name + "（" + kind.cost + " 能量）" : "未选机关") + "　机关 " + c.traps.length + "/" + MAX_TRAPS + "　WASD 平移视角 · 拖动旋转 · 滚轮缩放";
+    if (c.notice && c.t - c.notice.t < 1.6) { objective = c.notice.text; urgent = true; }
+    return { objective, distance, detail, urgent };
+  }
+  if (!rec) return { objective: "", distance: "", detail: "", urgent: false };
+  const rank = courseRank(c, me.id, local.players), total = Object.keys(c.runners).length;
+  const lives = castle ? "　生命 " + "♥".repeat(Math.max(0, rec.lives)) + "♡".repeat(Math.max(0, 3 - rec.lives)) : "";
+  detail = "检查点 " + rec.cp + "/" + L.checkpoints.length + "　第 " + rank + "/" + total + " 名" + lives + (castle ? "　操控者 · " + wardenName : "");
+  if (local.phase === "warning") {
+    objective = castle ? wardenName + " 正在布置机关，城门打开后冲向王座" : "准备起跑！第一个冲过终点线获胜";
+    distance = time + " s";
+    urgent = time <= 3;
+  } else if (rec.finishedAt != null) {
+    objective = "已冲线！第 " + rec.place + " 名 · 用时 " + rec.finishedAt.toFixed(1) + " 秒";
+  } else {
+    objective = courseHint(L, me.z);
+    distance = Math.max(0, Math.round(me.z - L.finishZ)) + " m";
+    const frame = courseFrame(c.id, c, c.t);
+    const flash = frame?.warnings?.some((w) => w.style !== "mint" && w.level > 0.9 && w.z < me.z + 2 && w.z > me.z - 9 && Math.abs(w.x - me.x) < w.w / 2 + 2);
+    if (castle && flash) { objective = "前方机关在闪光！马上要触发，停一下或冲过去"; urgent = true; }
+    if (me.hitAt != null && local.elapsed - me.hitAt < 0.7) { objective = "被机关击中！稳住落点"; urgent = true; }
+    if (!castle && c.firstFinish != null) {
+      const left = Math.max(0, 25 - (local.elapsed - c.firstFinish));
+      objective = "已经有人冲线！" + Math.ceil(left) + " 秒内冲过终点";
+      urgent = true;
+    }
+  }
+  return { objective, distance, detail, urgent };
+}
+let courseEventSeen = { key: "", n: 0 };
+function courseEvents(local) {
+  const c = local.course;
+  if (!c) return;
+  const key = local.seed + "/" + local.round;
+  if (courseEventSeen.key !== key) courseEventSeen = { key, n: 0 };
+  for (const e of c.events || []) {
+    if (e.n <= courseEventSeen.n) continue;
+    courseEventSeen.n = e.n;
+    const mine = e.id === session.id;
+    if (e.kind === "checkpoint" && mine) { showReveal("检查点 " + e.detail, icon("flag"), "进度已保存"); cue("scan"); }
+    else if (e.kind === "finish") { showReveal(mine ? "冲线！第 " + e.detail + " 名" : e.name + " 冲线", icon(c.id === CASTLE_ID ? "castle" : "flag"), c.id === CASTLE_ID ? "抵达王座" : "第 " + e.detail + " 名"); cue("scan"); }
+    else if (mine && e.kind === "splash") { showReveal("落水", icon("wave"), c.id === CASTLE_ID ? "失去一条命" : "从检查点重来"); cue("impact"); }
+    else if (mine && e.kind === "hit") { showReveal(e.detail === "spikes" ? "踩中地刺" : e.detail === "anvil" ? "被落锤砸中" : "被机关击倒", icon("quake"), "失去一条命"); cue("impact"); }
+    else if (e.kind === "out") { showReveal(mine ? "生命耗尽" : e.name + " 出局", icon("close"), mine ? "跟随队友观战" : "挑战者出局"); if (mine) cue("impact"); }
+  }
+}
+const courseTools = { kind: "boulder", panel: null, roundKey: "", down: null };
+function courseToolPanel(local, me) {
+  const c = local.course, warden = c && c.warden === me.id && (local.phase === "warning" || local.phase === "impact");
+  if (!courseTools.panel) {
+    const el = document.createElement("div");
+    el.id = "course-tools";
+    el.className = "course-tools";
+    el.innerHTML = '<div class="course-energy"><b>能量</b><span><i></i></span><em></em></div><div class="course-traps">' +
+      TRAPS.map((t, i) => '<button type="button" data-trap="' + t.id + '"><kbd>' + (i + 1) + '</kbd><span class="trap-icon">' + t.icon + '</span><b>' + t.name + '</b><small>' + t.cost + '</small></button>').join("") + "</div>" +
+      '<p class="course-help">点击地面放置所选机关 · 点击已放置的机关触发</p>';
+    el.addEventListener("pointerdown", (e) => e.stopPropagation());
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-trap]");
+      if (b) courseTools.kind = b.dataset.trap;
+    });
+    $("#game").append(el);
+    courseTools.panel = el;
+  }
+  const el = courseTools.panel;
+  el.hidden = !warden;
+  document.body.classList.toggle("warden", Boolean(warden));
+  if (!warden) return;
+  const key = local.seed + "/" + local.round;
+  if (courseTools.roundKey !== key) {
+    courseTools.roundKey = key;
+    input.view.pan = { x: 0, z: courseLayout(c.id).gateZ - 22 };
+    input.view.zoom = 1;
+    input.view.yaw = 0;
+  }
+  el.querySelector(".course-energy i").style.transform = "scaleX(" + Math.max(0, Math.min(1, c.energy / ENERGY_MAX)) + ")";
+  el.querySelector(".course-energy em").textContent = Math.floor(c.energy) + " / " + ENERGY_MAX;
+  for (const b of el.querySelectorAll("[data-trap]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.trap === courseTools.kind));
+    b.disabled = c.energy < trapById[b.dataset.trap].cost;
+  }
+  el.querySelector(".course-help").textContent = local.phase === "warning"
+    ? "布置阶段 · 点击地面放置「" + trapById[courseTools.kind].name + "」"
+    : "点击闪着白光的机关触发 · 灰色的在冷却 · 也可以继续放置";
+}
+function wardenLocal() {
+  const c = state?.course;
+  return c && session && c.warden === session.id && (state.phase === "warning" || state.phase === "impact") ? c : null;
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (wardenLocal()) courseTools.down = { x: e.clientX, y: e.clientY, at: performance.now() };
+});
+canvas.addEventListener("pointerup", (e) => {
+  const c = wardenLocal(), down = courseTools.down;
+  courseTools.down = null;
+  if (!c || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8 || performance.now() - down.at > 450) return;
+  const spot = world?.pick?.(e.clientX, e.clientY);
+  if (!spot) return;
+  const near = c.traps.map((t) => [t, Math.hypot(t.x - spot.x, t.z - spot.z)]).filter(([, d]) => d < 2.2).sort((a, b) => a[1] - b[1])[0];
+  if (near && state.phase === "impact") session.fireTrap?.(near[0].id);
+  else if (!near) session.placeTrap?.(courseTools.kind, spot.x, spot.z);
+});
+canvas.addEventListener("wheel", (e) => {
+  if (!wardenLocal()) return;
+  e.preventDefault();
+  input.view.zoom = Math.max(0.5, Math.min(2.3, (input.view.zoom || 1) * Math.exp(e.deltaY * 0.0012)));
+}, { passive: false });
+window.addEventListener("keydown", (e) => {
+  if (!wardenLocal() || modal.open) return;
+  const n = Number(e.key);
+  if (n >= 1 && n <= TRAPS.length) courseTools.kind = TRAPS[n - 1].id;
+});
+
+// Screenshot builds only (vite --mode shots): a handle on the live game for scripted views.
+if (import.meta.env.MODE === "shots") window.__tideline = { get state() { return state; }, get session() { return session; }, get view() { return input.view; } };
+
 function tick(now) {
   if (!world || !session) return;
   const dt = Math.min(0.07, Math.max(0, (now - previous) / 1000));
   previous = now;
   const move = input.input();
-  session.input(move);
+  const warden = wardenLocal();
+  if (warden) {
+    // The warden's keys move the view over the castle; the character stays on the tower.
+    const L = courseLayout(warden.id), pan = input.view.pan || (input.view.pan = { x: 0, z: L.gateZ - 22 });
+    const speed = (move.sprint ? 46 : 26) * (input.view.zoom || 1);
+    pan.x = Math.max(-24, Math.min(24, pan.x + move.x * speed * dt));
+    pan.z = Math.max(L.finishZ - 12, Math.min(8, pan.z + move.z * speed * dt));
+    session.input({ x: 0, z: 0, jump: false, sprint: false });
+  } else session.input(move);
   const own = state.players.find((p) => p.id === session.id);
   const watching = following && own?.spectating && state.mapKind === "field";
   const target = watching && spectator(state);
@@ -1702,7 +1880,7 @@ document.addEventListener("click", (e) => {
       connect("solo","",selectedGame===FAULT_COLLAPSE?"quake":selectedGame,selectedGame===FAULT_COLLAPSE?"collapse":"standard");
       break;
     case "host-mission":
-      connect("create","",isFlightChallenge(selectedGame)||selectedGame===FAULT_COLLAPSE?selectedGame:"standard:"+selectedGame);
+      connect("create","",isFlightChallenge(selectedGame)||isCourse(selectedGame)||selectedGame===FAULT_COLLAPSE?selectedGame:"standard:"+selectedGame);
       break;
     case "collapse-guide":
       showCollapseEntry();
@@ -1852,7 +2030,7 @@ if (invited) joinForm(invited.toUpperCase().slice(0, 6));
 
 else {
   const practice = new URLSearchParams(location.search).get("practice");
-  if (isFlightChallenge(practice)) showPlaylists(practice);
+  if (isFlightChallenge(practice) || isCourse(practice)) showPlaylists(practice);
   else if (practice === FAULT_COLLAPSE) showCollapseEntry();
   else if (Object.hasOwn(practiceFields, practice)) showDisasterEntry(practice, new URLSearchParams(location.search).get("form"));
 }

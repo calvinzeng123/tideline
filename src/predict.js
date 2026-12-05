@@ -24,7 +24,7 @@ const firstStep = (entry) => Math.ceil(entry.at / STEP_MS);
 // Prediction pauses while the room alone moves you: knocked out, watching, on a handrail.
 function free(state, p) {
   return p.alive !== false && !p.spectating && !p.lost && p.downAt == null &&
-    p.holdPanel == null && state.phase !== "result" && Number.isFinite(p.x + p.y + p.z);
+    p.holdPanel == null && state.phase !== "result" && state.course?.warden !== p.id && Number.isFinite(p.x + p.y + p.z);
 }
 
 // The fields of a player its footwork reads and changes.

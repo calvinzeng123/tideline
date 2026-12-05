@@ -1,4 +1,5 @@
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, SUBWAY_CHALLENGE } from "./flight.js";
+import { COURSE_INFO } from "./course.js";
 export const scenarios = [
   {
     id: "tsunami",
@@ -64,4 +65,4 @@ export const scenarios = [
     tip: "辨认烟羽吹向哪边，从侧面撤出烟带，跑向碎石防火带。下风侧的铺装路面也可能被浓烟覆盖。",
   },
 ];
-export const scenarioById = Object.fromEntries([...scenarios, ...FLIGHT_CHALLENGES, CABIN_CHALLENGE, SUBWAY_CHALLENGE].map((s) => [s.id, s]));
+export const scenarioById = Object.fromEntries([...scenarios, ...FLIGHT_CHALLENGES, CABIN_CHALLENGE, SUBWAY_CHALLENGE, ...Object.values(COURSE_INFO)].map((s) => [s.id, s]));

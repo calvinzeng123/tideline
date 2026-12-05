@@ -1,0 +1,434 @@
+import { flightContact } from "./flight.js";
+
+// Two obstacle courses over open water, shared by the room, its bots, prediction and both views.
+// Courses run toward -z: the start pad sits at z ≈ 0 and the finish far down the track.
+//  · 竞速闯关 (race): fixed machines keep their own rhythm; first across the finish wins.
+//  · 机关古堡 (castle): one player, the warden, places and springs traps from a tower; the rest
+//    run the castle on three lives. The first runner home wins and wardens the next round.
+
+export const RACE_ID = "course-race";
+export const CASTLE_ID = "course-castle";
+export const isCourse = (id) => id === RACE_ID || id === CASTLE_ID;
+
+export const COURSE_INFO = Object.freeze({
+  [RACE_ID]: Object.freeze({
+    id: RACE_ID, title: "竞速闯关", english: "OBSTACLE RACE", icon: "flag", art: "course-race",
+    action: "冲过机关赛道，第一个到终点",
+    line: "海上长赛道：跳石、扫杆、摆锤桥、活塞走廊、滚球坡、滑墙和冲压阵，掉进水里从检查点重来。",
+    tip: "跳石和缺口要助跑起跳；摆锤桥看准锤头摆开再冲；活塞亮橙光就要伸出，快速横穿。掉水不出局，从最近的检查点继续。第一名冲线后，其余人还有 25 秒。",
+    warning: 5, impact: 180,
+  }),
+  [CASTLE_ID]: Object.freeze({
+    id: CASTLE_ID, title: "机关古堡", english: "TRAP CASTLE", icon: "castle", art: "course-castle",
+    action: "一人操控机关，其余人闯过古堡",
+    line: "一名操控者在塔楼上布置滚石、弹簧拳、翻板、地刺等机关并亲手触发，其余挑战者各有 3 条命，闯到王座即赢。",
+    tip: "操控者：开局 20 秒先布置，点地面放机关，点已放好的机关触发，能量会慢慢回满。挑战者：机关触发前会闪光预警，看准时机冲过去；第一个到终点的人下一回合当操控者。",
+    warning: 20, impact: 150,
+  }),
+});
+
+const STEP_UP = 0.45, RADIUS = 0.36, HEIGHT = 1.74;
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+function rect(kind, cx, cz, w, d, top, extra = {}) {
+  return { kind, x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2, top, ...extra };
+}
+const span = (kind, x0, x1, z0, z1, top, extra = {}) => ({ kind, x0, x1, z0, z1, top, ...extra });
+
+function raceLayout() {
+  const T = 3;
+  const blocks = [
+    span("floor", -8, 8, -14, 6, T, { tone: "start" }),
+    rect("pad", 2, -18.5, 4, 4, T), rect("pad", -2, -25, 4, 4, T),
+    rect("pad", 2, -31.5, 4, 4, T), rect("pad", -2, -38, 4, 4, T),
+    span("floor", -7, 7, -66, -42.5, T),
+    span("bridge", -2, 2, -96, -66, T),
+    span("floor", -6, 6, -136, -96, T),
+    span("floor", -8, 8, -180, -139, T, { tone: "ramp" }),
+    span("floor", -7, 7, -206, -180, T),
+    span("floor", -6, 6, -234, -206, T),
+    span("floor", -8, 8, -252, -234, T, { tone: "finish" }),
+  ];
+  const machines = [
+    { type: "sweeper", x: 0, z: -51, length: 13, omega: 1.45, phase: 0.4, top: T },
+    ...[-72, -80, -88].map((z, i) => ({ type: "hammer", x: 0, z, phase: i * 2.1, top: T })),
+    ...[-102, -109, -116, -123].map((z, i) => ({ type: "piston", z, dir: i % 2 ? -1 : 1, wall: i % 2 ? 6.6 : -6.6, reach: 12, phase: i * 0.9, top: T })),
+    { type: "balls", lanes: [-5, 0, 5], from: -180, to: -139, speed: 8.5, period: 3.1, r: 1.5, top: T },
+    ...[-188, -198].map((z, i) => ({ type: "slider", z, amp: 4, period: 4.2, phase: i * Math.PI * 0.7, top: T })),
+    { type: "press", cells: [-4, 0, 4].flatMap((x, ix) => [-211, -215.5, -220, -224.5, -229].map((z, iz) => ({ x, z, ix, iz }))), top: T },
+  ];
+  return {
+    id: RACE_ID, name: "海上机关赛道", floorY: T, killY: 0.6, gateZ: -12.5, finishZ: -240,
+    spawn: { x: 0, z: -3 }, lookAt: { x: 0, z: -40 },
+    checkpoints: [{ x: 0, z: -60 }, { x: 0, z: -130 }, { x: 0, z: -204 }],
+    path: [[0, -10], [2, -18.5], [-2, -25], [2, -31.5], [-2, -38], [0, -45], [0, -63], [0, -68], [0, -94],
+      [0, -99], [0, -133], [0, -141], [0, -178], [0, -182], [0, -204], [0, -208], [0, -236], [0, -246]].map(([x, z]) => ({ x, z })),
+    blocks, machines, tower: null,
+    hints: [[-14, "跳石之间有缺口：助跑到边缘再起跳"], [-42, "扫杆贴地转过来，杆身靠近时跳起"], [-66, "摆锤桥：等锤头摆开再冲过去"],
+      [-96, "活塞走廊：橙光亮起就要伸出，横穿过去"], [-139, "前方缺口跳过去，滚球迎面而来，躲到两球之间"], [-180, "滑墙左右移动，从绿灯缺口穿过"],
+      [-206, "冲压阵：避开闪烁的格子，压头抬起再走"], [-234, "冲线！"]],
+  };
+}
+
+function castleLayout() {
+  const T = 4, W = T + 3.6;
+  const wall = (x0, x1, z0, z1) => span("wall", x0, x1, z0, z1, W);
+  const blocks = [
+    span("floor", -7, 7, -12, 6, T, { tone: "court" }),
+    wall(-8.5, -7, -13.5, 7.5), wall(7, 8.5, -13.5, 7.5), wall(-8.5, 8.5, 6, 7.5),
+    wall(-8.5, -3.5, -13.5, -12), wall(3.5, 8.5, -13.5, -12),
+    span("floor", -3.5, 3.5, -50, -12, T),
+    wall(-5, -3.5, -50, -13.5), wall(3.5, 5, -50, -13.5),
+    span("bridge", -2, 2, -74, -50, T),
+    span("floor", -6, 6, -86, -74, T, { tone: "hall" }),
+    rect("pad", 1.8, -90, 3.5, 3.5, T), rect("pad", -1.8, -96.5, 3.5, 3.5, T), rect("pad", 1.8, -103, 3.5, 3.5, T),
+    span("floor", -9, 9, -150, -107.5, T, { tone: "hall" }),
+    wall(-10.5, -9, -150, -107.5), wall(9, 10.5, -150, -107.5),
+    ...[[-5, -118], [5, -118], [0, -129], [-5, -140], [5, -140]].map(([x, z]) => rect("pillar", x, z, 1.6, 1.6, W)),
+    span("floor", -5, 5, -160, -150, T),
+    span("floor", -1.6, 1.6, -196, -160, T, { tone: "ledge" }),
+    wall(-3.1, -1.6, -196, -160),
+    span("floor", -8, 8, -218, -196, T, { tone: "throne" }),
+    wall(-9.5, 9.5, -219.5, -218), wall(-9.5, -8, -219.5, -200), wall(8, 9.5, -219.5, -200),
+    span("tower", 13, 17, -104, -96, 16),
+  ];
+  return {
+    id: CASTLE_ID, name: "机关古堡", floorY: T, killY: 1.4, gateZ: -11, finishZ: -210,
+    spawn: { x: 0, z: -3 }, lookAt: { x: 0, z: -40 },
+    checkpoints: [{ x: 0, z: -80 }, { x: 0, z: -155 }],
+    path: [[0, -8], [0, -48], [0, -72], [0, -84], [1.8, -90], [-1.8, -96.5], [1.8, -103], [0, -110],
+      [-2.5, -123], [-2.5, -135], [0, -148], [0, -158], [0, -194], [0, -213]].map(([x, z]) => ({ x, z })),
+    blocks, machines: [], tower: { x: 15, y: 16, z: -100 },
+    hints: [[-12, "长廊两侧是墙：留意地面闪光，机关会突然弹出"], [-50, "吊桥两侧没有护栏，小心被打下护城河"], [-86, "跳过石柱，别在柱子上停太久"],
+      [-107, "大殿：绕开石柱，躲开操控者的机关"], [-160, "窄道一侧是深水，贴着墙走"], [-196, "冲向王座！"]],
+  };
+}
+
+const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout() };
+export const courseLayout = (id) => layouts[id] || null;
+
+const inside = (b, x, z) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
+export const walkable = (b) => b.kind === "floor" || b.kind === "pad" || b.kind === "bridge";
+
+// The highest top of any block at (x, z): the terrain as a map sees it.
+export function courseGround(L, x, z) {
+  let top = -Infinity;
+  for (const b of L.blocks) if (b.top > top && inside(b, x, z)) top = b.top;
+  return top;
+}
+// The surface feet at `feet` can stand on, a step up included.
+export function courseStatic(L, x, z, feet) {
+  let top = -Infinity;
+  for (const b of L.blocks) if (b.top > top && b.top <= feet + STEP_UP && inside(b, x, z)) top = b.top;
+  return top;
+}
+
+// ---- Traps (castle) ----
+export const TRAPS = Object.freeze([
+  { id: "boulder", name: "滚石", icon: "●", cost: 30, warn: 0.6, run: 3.8, tip: "巨石从前方迎面滚来" },
+  { id: "punch", name: "弹簧拳", icon: "✊", cost: 18, warn: 0.45, run: 1.2, tip: "墙里弹出铁拳，把人打飞" },
+  { id: "pendulum", name: "摆锤", icon: "⚲", cost: 26, warn: 0.5, run: 6, tip: "头顶巨锤横扫 6 秒" },
+  { id: "darts", name: "飞镖墙", icon: "➶", cost: 20, warn: 0.5, run: 1.3, tip: "一排低飞镖横穿，要跳过去" },
+  { id: "trapdoor", name: "翻板", icon: "▤", cost: 24, warn: 0.5, run: 2.6, tip: "地板突然翻开掉下去" },
+  { id: "spikes", name: "地刺", icon: "▲", cost: 22, warn: 0.55, run: 1.1, tip: "地面冒出尖刺，跳起来躲" },
+  { id: "sweeper", name: "横扫棍", icon: "⟲", cost: 28, warn: 0.5, run: 6, tip: "低位旋转棍，跳过它" },
+  { id: "anvil", name: "落锤", icon: "▼", cost: 22, warn: 0.8, run: 1.6, tip: "铁锤从天而降，看影子躲开" },
+  { id: "fan", name: "大风扇", icon: "✣", cost: 20, warn: 0.5, run: 4, tip: "强风把人往一侧吹" },
+]);
+export const trapById = Object.fromEntries(TRAPS.map((t) => [t.id, t]));
+export const ENERGY_MAX = 100;
+export const FIRE_COST = 6;
+export const MAX_TRAPS = 16;
+const TRAP_SPACING = 4;
+const COOLDOWN = 2.2;
+// Areas a trap may not cover: the start pen, the checkpoints and the throne.
+export function placeable(L, x, z) {
+  if (!(z < L.gateZ - 4.5) || z < L.finishZ + 5) return null;
+  if (L.checkpoints.some((c) => Math.abs(z - c.z) < 4.5)) return null;
+  for (const b of L.blocks) if (walkable(b) && b.top === L.floorY && inside(b, x, z)) return b;
+  return null;
+}
+// Validate and snap a placement. Returns the trap or a reason.
+export function planTrap(course, L, kind, x, z) {
+  const def = trapById[kind];
+  if (!def || !Number.isFinite(x) || !Number.isFinite(z)) return "无效的机关";
+  const b = placeable(L, x, z);
+  if (!b) return "这里不能放机关";
+  if (course.traps.length >= MAX_TRAPS) return "机关已经放满了";
+  if (course.energy < def.cost) return "能量不足";
+  const cx = (b.x0 + b.x1) / 2, hw = (b.x1 - b.x0) / 2;
+  const sx = hw > 1.7 ? clamp(x, b.x0 + 1.6, b.x1 - 1.6) : cx;
+  const sz = clamp(z, b.z0 + 1.6, b.z1 - 1.6);
+  if (course.traps.some((t) => Math.hypot(t.x - sx, t.z - sz) < TRAP_SPACING)) return "离别的机关太近";
+  return { id: ++course.trapSeq, kind, x: sx, z: sz, cx, hw, floor: b.top,
+    side: sx >= cx ? 1 : -1, firedAt: null, readyAt: 0 };
+}
+export const trapReady = (trap, t) => t >= trap.readyAt;
+export function trapLive(trap, t) {
+  if (trap.firedAt == null) return null;
+  const def = trapById[trap.kind], s = t - trap.firedAt;
+  if (s < 0 || s > def.warn + def.run) return null;
+  return { s, warn: def.warn, u: s - def.warn, def };
+}
+
+// ---- Frames: what moves, where it hits, and what lights up first ----
+function stripe(f, key, x, z, w, d, level = 1, style = "amber", y = null) {
+  f.warnings.push({ key, x, z, w, d, level, style, y });
+}
+function body(f, key, model, shape, x, y, z, dims, vx, vy, vz, opts = {}) {
+  f.bodies.push({ key, model, shape, x, y, z, ...dims, vx, vy, vz, damage: 0, lift: 5.4, power: 1, active: true, ...opts });
+}
+const MACHINES = {
+  sweeper(f, m, t) {
+    const a = m.phase + t * m.omega;
+    body(f, "sweep", "sweeper", "bar", m.x, m.top + 0.55, m.z, { length: m.length, r: 0.26 }, 0, 0, 0,
+      { angle: a, omega: m.omega, lift: 5.5, power: 1.12, stun: 0.25 });
+  },
+  hammer(f, m, t) {
+    const L = 6.5, py = m.top + 8, w = 1.9;
+    const a = 1.05 * Math.sin(t * w + m.phase), da = 1.05 * w * Math.cos(t * w + m.phase);
+    body(f, "hammer" + m.z, "hammer", "box", m.x + L * Math.sin(a), py - L * Math.cos(a), m.z, { w: 1.5, h: 1.7, d: 2.6 },
+      L * Math.cos(a) * da, L * Math.sin(a) * da, 0, { pivot: [m.x, py, m.z], tilt: a, hitTilt: a, arm: L, lift: 5.5, power: 1.05, stun: 0.35 });
+  },
+  piston(f, m, t) {
+    const period = 3.6, s = (t + m.phase) % period, i = Math.floor((t + m.phase) / period);
+    const run = s < 1 ? 0 : s < 1.5 ? (s - 1) / 0.5 : s < 2.1 ? 1 : s < 3.2 ? 1 - (s - 2.1) / 1.1 : 0;
+    const x = m.wall + m.dir * m.reach * run;
+    if (s < 1) stripe(f, "pw" + m.z + "-" + i, 0, m.z, 12, 4, 1 - s * 0.4);
+    body(f, "piston" + m.z + "-" + i, "piston", "box", x, m.top + 1.3, m.z, { w: 1.4, h: 2.6, d: 4 },
+      s >= 1 && s < 1.5 ? m.dir * m.reach / 0.5 : s >= 2.1 && s < 3.2 ? -m.dir * m.reach / 1.1 : 0, 0, 0,
+      { active: s >= 1 && s < 2.1, originX: m.wall, sign: m.dir, lift: 4.6, power: 1, stun: 0.3 });
+  },
+  balls(f, m, t) {
+    const length = m.to - m.from;
+    m.lanes.forEach((x, j) => {
+      const local = t + j * m.period / m.lanes.length;
+      for (let n = 0; n < 3; n++) {
+        const cycleIndex = Math.floor(local / m.period) - n, s = local - (cycleIndex * m.period);
+        if (cycleIndex < 0 || s * m.speed > length) continue;
+        const z = m.from + s * m.speed;
+        body(f, "ball" + j + "-" + cycleIndex, "ball", "sphere", x, m.top + m.r, z, { r: m.r }, 0, 0, m.speed,
+          { spin: -s * m.speed / m.r, alongX: false, power: 1.1, lift: 5, stun: 0.3 });
+      }
+      const next = m.period - (local % m.period);
+      if (next < 0.9) stripe(f, "bw" + j, x, m.from + 3, 3.2, 6, 1);
+    });
+  },
+  slider(f, m, t) {
+    const w = TAU / m.period, c = m.amp * Math.sin(t * w + m.phase), vc = m.amp * w * Math.cos(t * w + m.phase);
+    for (const [j, off] of [[0, -4], [1, 4]])
+      body(f, "slide" + m.z + "-" + j, "slider", "box", c + off, m.top + 1.25, m.z, { w: 5, h: 2.5, d: 1.2 }, vc, 0, 0,
+        { lift: 3, power: 1.2, stun: 0.2 });
+    stripe(f, "gap" + m.z, c, m.z + 1.4, 3, 0.8, 1, "mint");
+  },
+  press(f, m, t) {
+    const period = 3.05, i = Math.floor(t / period), s = t % period, sequence = i % 3;
+    for (const c of m.cells) {
+      if ((c.ix + 2 * c.iz + 30) % 3 !== sequence) continue;
+      const key = i + "-press-" + c.ix + "-" + c.iz;
+      const drop = s < 1.3 ? 6 : s < 1.75 ? 6 * (1 - ((s - 1.3) / 0.45) ** 2) : s < 2.1 ? 0 : 6 * clamp((s - 2.1) / 0.8, 0, 1);
+      stripe(f, key, c.x, c.z, 3.6, 3.6, s < 1.75 ? 1 : 0.35);
+      body(f, key, "press", "box", c.x, m.top + 0.75 + drop, c.z, { w: 3.6, h: 1.5, d: 3.6 }, 0, s < 1.75 ? -13 : 0, 0,
+        { active: s >= 1.3 && s < 2.1, radial: true, fallbackX: c.ix % 2 ? 1 : -1, lift: 6.5, stun: 0.3 });
+    }
+  },
+};
+
+const TRAP_FX = {
+  boulder(f, trap, L, { u, warn, s }) {
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.x, trap.z - 2, 3.4, 10, 1); return; }
+    const z = trap.z - 5 + 9.5 * u;
+    body(f, "boulder" + trap.id, "boulder", "sphere", trap.x, trap.floor + 1.45, z, { r: 1.45 }, 0, 0, 9.5,
+      { spin: -9.5 * u / 1.45, power: 1.15, lift: 5.5, stun: 0.6 });
+  },
+  punch(f, trap, L, { u }) {
+    const from = trap.cx + trap.side * (trap.hw + 0.4), reach = trap.hw * 2 - 0.6;
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.cx, trap.z, trap.hw * 2, 1.8, 1); return; }
+    const ext = u < 0.18 ? u / 0.18 : u < 0.55 ? 1 : u < 1.1 ? 1 - (u - 0.55) / 0.55 : 0;
+    const x = from - trap.side * reach * ext;
+    body(f, "punch" + trap.id, "punch", "box", x, trap.floor + 1.1, trap.z, { w: 1.1, h: 1.3, d: 1.6 },
+      u < 0.18 ? -trap.side * reach / 0.18 : 0, 0, 0,
+      { active: u < 0.55, originX: from, sign: -trap.side, power: 1.05, lift: 4.2, stun: 0.8 });
+  },
+  pendulum(f, trap, L, { u }) {
+    const Larm = 5.6, py = trap.floor + 7;
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.cx, trap.z, trap.hw * 2, 2.6, 1); return; }
+    const ramp = Math.min(1, u / 0.35), a = 1.15 * ramp * Math.sin(u * 2.7), da = 1.15 * 2.7 * Math.cos(u * 2.7) * ramp;
+    body(f, "pendulum" + trap.id, "pendulum", "box", trap.cx + Larm * Math.sin(a), py - Larm * Math.cos(a), trap.z, { w: 1.4, h: 1.5, d: 2.4 },
+      Larm * Math.cos(a) * da, Larm * Math.sin(a) * da, 0, { pivot: [trap.cx, py, trap.z], tilt: a, hitTilt: a, arm: Larm, power: 1.3, lift: 6.5, stun: 0.5 });
+  },
+  darts(f, trap, L, { u }) {
+    const from = trap.cx + trap.side * (trap.hw + 0.3);
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.cx, trap.z, trap.hw * 2, 5.4, 1); return; }
+    [-2.2, -1.1, 0, 1.1, 2.2].forEach((dz, j) => {
+      const k = u - j * 0.06;
+      if (k < 0) return;
+      const x = from - trap.side * 24 * k;
+      if (Math.abs(x - trap.cx) > trap.hw + 0.5) return;
+      body(f, "dart" + trap.id + "-" + j, "dart", "box", x, trap.floor + 0.45, trap.z + dz, { w: 0.9, h: 0.22, d: 0.22 },
+        -trap.side * 24, 0, 0, { power: 0.55, lift: 3.5, stun: 0.55 });
+    });
+  },
+  trapdoor(f, trap, L, { u }) {
+    if (u < 0) stripe(f, "tw" + trap.id, trap.x, trap.z, 3.2, 3.2, 1);
+    else f.holes.push({ key: "hole" + trap.id, x: trap.x, z: trap.z, w: 3.2, d: 3.2, open: Math.min(1, u / 0.18) });
+  },
+  spikes(f, trap, L, { u, def }) {
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.x, trap.z, 3, 3, 1); return; }
+    const rise = Math.min(1, u / 0.08) * Math.min(1, (def.run - u) / 0.15);
+    body(f, "spikes" + trap.id, "spikes", "box", trap.x, trap.floor + 0.45 * rise, trap.z, { w: 3, h: 0.9 * rise, d: 3 }, 0, 6, 0,
+      { active: rise > 0.6, lethal: "spikes", lift: 6, power: 0.5 });
+  },
+  sweeper(f, trap, L, { u }) {
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.cx, trap.z, trap.hw * 2, trap.hw * 2, 0.8); return; }
+    const omega = 2.3, length = Math.max(6, trap.hw * 2 - 0.4);
+    body(f, "sweep" + trap.id, "sweeper", "bar", trap.cx, trap.floor + 0.55, trap.z, { length, r: 0.24 }, 0, 0, 0,
+      { angle: u * omega, omega, power: 1.1, lift: 5.5, stun: 0.35 });
+  },
+  anvil(f, trap, L, { u, warn, s }) {
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.x, trap.z, 2.6, 2.6, 0.4 + 0.6 * (s / warn), "shadow"); return; }
+    const fall = u < 0.32 ? 1 - (u / 0.32) ** 2 : 0;
+    const lift = u > 1.1 ? (u - 1.1) / 0.5 : 0;
+    const y = trap.floor + 0.7 + 9 * fall + 9 * lift;
+    body(f, "anvil" + trap.id, "anvil", "box", trap.x, y, trap.z, { w: 2.6, h: 1.4, d: 2.6 }, 0, u < 0.32 ? -28 : 0, 0,
+      { active: u < 0.36, lethal: "anvil", radial: true, lift: 2, power: 0.6 });
+  },
+  fan(f, trap, L, { u }) {
+    const push = -trap.side;
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.cx, trap.z, trap.hw * 2, 6, 1); return; }
+    const gain = Math.min(1, u / 0.4);
+    f.zones.push({ key: "fan" + trap.id, x: trap.cx, z: trap.z, w: trap.hw * 2 + 6, d: 6, top: trap.floor + 3,
+      ax: push * 17 * gain, az: 0, from: trap.cx + trap.side * (trap.hw + 0.6) });
+  },
+};
+
+// Everything moving on the course at its clock `t`.
+export function courseFrame(id, course, t) {
+  const L = layouts[id];
+  const f = { id, time: Number.isFinite(t) ? Math.max(0, t) : 0, bodies: [], warnings: [], zones: [], holes: [], wind: null };
+  if (!L) return f;
+  for (const m of L.machines) MACHINES[m.type](f, m, f.time);
+  for (const trap of course?.traps ?? []) {
+    const live = trapLive(trap, f.time);
+    if (live) TRAP_FX[trap.kind](f, trap, L, live);
+  }
+  return f;
+}
+
+// One hit (or a push from a fan) on a runner's capsule, with the extras of a course.
+export function courseContact(frame, p) {
+  const hit = flightContact(frame, p);
+  if (hit) {
+    const b = frame.bodies.find((q) => q.key === hit.key);
+    if (b?.stun) hit.stun = b.stun;
+    if (b?.lethal) hit.lethal = b.lethal;
+    hit.damage = 0;
+    return hit;
+  }
+  for (const z of frame.zones) {
+    if (Math.abs(p.x - z.x) > z.w / 2 || Math.abs(p.z - z.z) > z.d / 2 || p.y > z.top) continue;
+    const gain = p.grounded === false ? 1.3 : 1;
+    return { key: z.key, vx: z.ax * gain, vy: 0, vz: z.az * gain, damage: 0, continuous: true };
+  }
+  return null;
+}
+
+// The open trapdoors: their floor is gone.
+function holeAt(course, t, x, z) {
+  for (const trap of course?.traps ?? []) {
+    if (trap.kind !== "trapdoor") continue;
+    const live = trapLive(trap, t);
+    if (live && live.u >= 0 && Math.abs(x - trap.x) < 1.6 && Math.abs(z - trap.z) < 1.6) return true;
+  }
+  return false;
+}
+// What the feet can stand on at (x, z) this moment, trapdoors included.
+export function courseFloor(game, x, z, feet) {
+  const L = layouts[game.flight];
+  const top = courseStatic(L, x, z, feet);
+  if (top === L.floorY && game.course?.traps?.length && holeAt(game.course, game.course.t, x, z)) return -Infinity;
+  return top;
+}
+
+const gateShut = (game, p) => game.phase !== "impact" && game.course?.warden !== p.id;
+// Walls, pillars, platform sides and the start gate. Slides along what it meets.
+export function courseConstrain(game, p, nx, nz) {
+  const L = layouts[game.flight];
+  const shut = gateShut(game, p) && p.z >= L.gateZ;
+  const blocked = (x, z) => {
+    if (shut && z < L.gateZ + RADIUS) return true;
+    for (const b of L.blocks)
+      if (b.top > p.y + STEP_UP && (b.bottom ?? -Infinity) < p.y + HEIGHT &&
+          x > b.x0 - RADIUS && x < b.x1 + RADIUS && z > b.z0 - RADIUS && z < b.z1 + RADIUS) return true;
+    return false;
+  };
+  if (!blocked(nx, nz)) { p.x = nx; p.z = nz; return; }
+  if (!blocked(nx, p.z)) { p.x = nx; p.vz = 0; p.driftZ = 0; return; }
+  if (!blocked(p.x, nz)) { p.z = nz; p.vx = 0; p.driftX = 0; return; }
+  p.vx = p.vz = 0;
+  p.driftX = p.driftZ = 0;
+}
+
+// How far down the course a point is, in metres from the start (for ranks and bots).
+export function courseProgress(L, x, z) {
+  return Math.max(0, L.spawn.z - z);
+}
+
+export function createCourseMap(id, seed = 0) {
+  const L = layouts[id];
+  const empty = Object.freeze([]), none = () => null;
+  const ground = (x, z) => courseGround(L, x, z);
+  return {
+    seed, id, name: L.name, radius: 300, mapKind: "field", course: true,
+    SPAWN: L.spawn, lookAt: L.lookAt, spawnYaw: 0,
+    groundHeight: ground, walkHeight: (x, z, feet = Infinity) => courseStatic(L, x, z, feet),
+    nearbyObstacles: () => empty, obstacles: empty, buildings: empty, doors: empty,
+    roofHeight: none, ceilingHeight: none, nearestDoor: none, buildingAt: none, protectedAt: () => false,
+  };
+}
+
+// ---- The warden's brain: bots and the empty tower both play it ----
+// Returns one action: {place:[kind,x,z]} or {fire:trapId} or null.
+export function wardenMove(game, random = Math.random) {
+  const c = game.course, L = layouts[game.flight];
+  if (!c || !L) return null;
+  const runners = game.players.filter((p) => c.runners[p.id] && !c.runners[p.id].out && c.runners[p.id].finishedAt == null && p.space === "field");
+  const lead = runners.reduce((m, p) => Math.min(m, p.z), 0);
+  if (game.phase === "impact") {
+    for (const trap of c.traps) {
+      if (!trapReady(trap, c.t) || c.energy < FIRE_COST) continue;
+      const near = runners.some((p) => {
+        const ahead = p.z - trap.z, wide = Math.abs(p.x - trap.cx) < trap.hw + 1;
+        const [lo, hi] = trap.kind === "boulder" ? [3, 10] : trap.kind === "anvil" ? [2.6, 4.4]
+          : trap.kind === "pendulum" || trap.kind === "sweeper" ? [0.5, 4.5] : [1.6, 3.8];
+        return wide && ahead > lo && ahead < hi;
+      });
+      if (near && random() < 0.55) return { fire: trap.id };
+    }
+  }
+  const budget = game.phase === "impact" ? 70 : 0;
+  if (c.traps.length < 11 && c.energy > budget + 22 && random() < (game.phase === "impact" ? 0.08 : 0.35)) {
+    const from = game.phase === "impact" ? lead - 14 : L.gateZ - 6;
+    for (let tries = 0; tries < 8; tries++) {
+      const z = from - random() * (game.phase === "impact" ? 50 : (L.gateZ - L.finishZ));
+      const xs = L.blocks.filter((b) => walkable(b) && z >= b.z0 && z <= b.z1);
+      if (!xs.length) continue;
+      const b = xs[Math.floor(random() * xs.length)];
+      const x = b.x0 + random() * (b.x1 - b.x0);
+      const affordable = TRAPS.filter((t) => t.cost <= c.energy);
+      if (!affordable.length) return null;
+      const kind = affordable[Math.floor(random() * affordable.length)].id;
+      const plan = planTrap({ ...c, traps: c.traps, trapSeq: c.trapSeq }, L, kind, x, z);
+      if (typeof plan === "object") return { place: [kind, x, z] };
+    }
+  }
+  return null;
+}
+
+// The stretch of course ahead of z, in words.
+export function courseHint(L, z) {
+  let text = "";
+  for (const [from, line] of L.hints) if (z <= from) text = line;
+  return text || L.hints[0][1];
+}

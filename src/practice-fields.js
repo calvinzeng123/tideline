@@ -1,4 +1,5 @@
 import { isFlightChallenge } from "./flight.js";
+import { isCourse } from "./course.js";
 export const FAULT_COLLAPSE = "fault-collapse";
 
 // Fixed terrain and wind allow players to compare two forms of each disaster.
@@ -14,7 +15,7 @@ export const practiceFields = Object.freeze({
 
 // Keep the original room selection values for previously shared room clients.
 export function openingFieldChoice(selection) {
-  if (isFlightChallenge(selection)) return {kind:selection, form:"flight"};
+  if (isFlightChallenge(selection) || isCourse(selection)) return {kind:selection, form:"flight"};
   if (selection === FAULT_COLLAPSE) return {kind:"quake", form:"collapse"};
   if (typeof selection !== "string") return null;
   const standard = selection.startsWith("standard:");

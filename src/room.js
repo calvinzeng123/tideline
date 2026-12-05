@@ -12,6 +12,8 @@ import {
   removePlayer,
   startRound,
   stepGame,
+  placeTrap,
+  fireTrap,
 } from "./sim.js";
 
 const CODE_SYMBOLS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -248,6 +250,9 @@ export class Room {
         operateDoor(this.game, id, data.id, data.open)
       ) {
         this.broadcast();
+      } else if (data.type === "trap") {
+        if (data.action === "place" && typeof data.kind === "string") placeTrap(this.game, id, data.kind, data.x, data.z);
+        else if (data.action === "fire" && Number.isSafeInteger(data.id)) fireTrap(this.game, id, data.id);
       } else if (data.type === "ping" && Number.isFinite(data.time)) {
         send(JSON.stringify({ type: "pong", time: data.time }));
       }

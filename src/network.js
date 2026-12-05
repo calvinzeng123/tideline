@@ -7,13 +7,18 @@ import {
   setMode,setDoubleHazards,setLoadout,
   operateDoor, toggleCabinHold,
   stepGame,
+  placeTrap,
+  fireTrap,
 } from "./sim.js";
 import { normalizeInput } from "./room.js";
 import { emitSignal, liveSignals } from "./crew-signals.js";
 import { addSoloBots, createBotController, setBotCount } from "./bots.js";
+import { CASTLE_ID } from "./course.js";
 
 function soloSession({ name, onState, practice, practiceForm, bots = false, botCount = bots ? 3 : 0, loadout }) {
   const id = "solo";
+  // The castle wants a warden and rivals: a lone player gets three bots.
+  if (practice === CASTLE_ID && botCount < 2) botCount = 3;
   const state = newGame("");
   const inputs = new Map();
   addPlayer(state, id, name);
@@ -59,6 +64,8 @@ function soloSession({ name, onState, practice, practiceForm, bots = false, botC
       return changed;
     },
     cabinHold(held) { return toggleCabinHold(state,id,held); },
+    placeTrap(kind, x, z) { return placeTrap(state, id, kind, x, z); },
+    fireTrap(trapId) { return fireTrap(state, id, trapId); },
     setLoadout(next) { const changed = setLoadout(state, id, next); if (changed) onState?.(state); return changed; },
     door(doorId, open) {
       return operateDoor(state, id, doorId, open);
@@ -196,6 +203,8 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
         send({ type: "mode", mode });
       },
       cabinHold(held) { send({type:"cabinHold",held}); },
+      placeTrap(kind, x, z) { send({ type: "trap", action: "place", kind, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 }); },
+      fireTrap(trapId) { send({ type: "trap", action: "fire", id: trapId }); },
       setLoadout(next) { send({ type: "loadout", loadout: next }); },
       setBots(count) { send({ type: "bots", count }); },
       door(id, open) {

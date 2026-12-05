@@ -1,4 +1,8 @@
 import { createCabinMap, createFlightMap } from "./flight-map.js";
+import { createCourseMap, isCourse } from "./course.js";
+import { isCabinRide } from "./cabin.js";
+// The map kind of a round played off the islands: a cabin ride, an obstacle course or the wing.
+export const airKind = (flight) => isCabinRide(flight) ? "cabin" : isCourse(flight) ? flight : "flight";
 import {dockGrade} from "./dock-and-terrace.js";
 import {urbanAssemblies} from "./city-streets.js";
 import { refugePlans } from "./refuge-layout.js";
@@ -1679,7 +1683,7 @@ export function getMap(value = 0, kind = "field") {
   let map = cache.get(key);
   if (!map) {
     if (cache.size >= 22) cache.delete(cache.keys().next().value);
-    map = kind === "cabin" ? createCabinMap(seed) : kind === "flight" ? createFlightMap(seed) : generate(seed, safe);
+    map = kind === "cabin" ? createCabinMap(seed) : kind === "flight" ? createFlightMap(seed) : isCourse(kind) ? createCourseMap(kind, seed) : generate(seed, safe);
     cache.set(key, map);
   }
   return map;

@@ -13,6 +13,7 @@ import { drawHero } from "./region-hero.js";
 import { drawIndustrialLandmark } from "./region-landmarks.js";
 import { billows } from "./coastal-weather.js";
 import { FLIGHT_SECTIONS, FLIGHT_DECK_Y } from "./flight.js";
+import { courseLayout, isCourse } from "./course.js";
 import { CABIN_LENGTH, CABIN_WIDTH, SUBWAY_ID, isCabinRide } from "./cabin.js";
 
 const TAU=Math.PI*2;
@@ -276,8 +277,16 @@ function airArena(root,state){
   const group=new T.Group();root.add(group);
   const mats=[];
   const mat=(color,extra={})=>{const m=new T.MeshLambertMaterial({color,...extra});mats.push(m);return m;};
-  const subway=state.flight===SUBWAY_ID, cabin=isCabinRide(state.flight);
-  if(subway){
+  const subway=state.flight===SUBWAY_ID, cabin=isCabinRide(state.flight), course=courseLayout(state.flight);
+  if(course){
+    // The obstacle course floats offshore as its own blocks, centred on the visitor's view.
+    const castle=state.flight==="course-castle";
+    for(const b of course.blocks){
+      const h=b.top+1.5,color=b.kind==="wall"||b.kind==="tower"?(castle?0x9a7f66:0xc9d3d8):b.kind==="bridge"?0xa77c4f:b.kind==="pad"?0xe8935a:castle?0xbab3a5:0xe4ecef;
+      const m=new T.Mesh(new T.BoxGeometry(b.x1-b.x0,h,b.z1-b.z0),mat(color));
+      m.position.set((b.x0+b.x1)/2,h/2-1.5,(b.z0+b.z1)/2+120);group.add(m);
+    }
+  }else if(subway){
     const deck=new T.Mesh(new T.BoxGeometry(9,1.2,320),mat(0x8b9196));deck.position.y=10.2;group.add(deck);
     for(let z=-150;z<=150;z+=25){const pier=new T.Mesh(new T.BoxGeometry(2.2,10,2.2),mat(0x7a8086));pier.position.set(0,5,z);group.add(pier);}
     const car=new T.Mesh(new T.BoxGeometry(CABIN_WIDTH+.4,3.6,CABIN_LENGTH+1),mat(0xd9dee3,{transparent:true,opacity:.55}));car.position.y=12+1.7;group.add(car);
@@ -298,9 +307,10 @@ function airArena(root,state){
   const figs=figures(group);
   return {group,subway,update(s,t){
     // Circle slowly offshore (the train holds its viaduct and sways).
-    if(subway){group.position.set(0,0,0);group.rotation.set(0,0,Math.sin(t*1.7)*.01);}
+    if(course){group.position.set(0,0,0);}
+    else if(subway){group.position.set(0,0,0);group.rotation.set(0,0,Math.sin(t*1.7)*.01);}
     else{group.position.set(0,30+Math.sin(t*.4)*2,0);group.rotation.set(Math.sin(t*.3)*.03,0,Math.sin(t*.25)*.06);}
-    figs.update((s.players||[]).filter(p=>p.alive!==false||p.downAt!=null),t);
+    figs.update((s.players||[]).filter(p=>p.alive!==false||p.downAt!=null).map(p=>course?{...p,z:p.z+120}:p),t);
   },dispose(){figs.dispose();root.remove(group);group.traverse(o=>o.geometry?.dispose());mats.forEach(m=>m.dispose());}};
 }
 

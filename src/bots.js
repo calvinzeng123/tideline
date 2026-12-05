@@ -8,6 +8,7 @@ import { flightDeckHeight, flightFrame, flightContact } from "./flight.js";
 import { CABIN_ID, isCabinRide } from "./cabin.js";
 import { cabinBotInput } from "./cabin-bot.js";
 import { localThreatAt } from "./evolving-hazards.js";
+import { courseContact, courseFloor, courseFrame, courseLayout } from "./course.js";
 
 const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔", "BOT · 浪花", "BOT · 礁石", "BOT · 海鸥", "BOT · 锚链", "BOT · 潮声", "BOT · 星港", "BOT · 渔火", "BOT · 风帆"];
 // A room always keeps one seat for a person.
@@ -205,6 +206,67 @@ function flightInput(game, p, memory) {
   return best;
 }
 
+// Obstacle courses: follow the course line, look ahead through the coming second step by step,
+// and pick the heading, pace and jump that keeps feet on stone and the body out of the machines.
+const SUB = 0.05, SAMPLES = 24, CHECKS = new Map([[4, 0], [8, 1], [13, 2], [18, 3], [23, 4]]);
+const paces = [[6.2, true, 1], [4.5, false, 1], [3, false, 0.67]];
+function courseInput(game, p, memory) {
+  const c = game.course, L = courseLayout(c.id), rec = c.runners[p.id];
+  if (!rec || rec.out || rec.finishedAt != null && c.id !== "course-castle") return WAIT;
+  if (game.phase !== "impact") {
+    const goal = { x: ((p.slot % 4) - 1.5) * 1.6, z: L.gateZ + 1 + Math.floor(p.slot / 4) * 1.2 };
+    const d = distance(p, goal);
+    return d < 0.4 ? WAIT : { x: (goal.x - p.x) / d, z: (goal.z - p.z) / d, jump: false, sprint: false };
+  }
+  const next = L.path.findIndex((w) => w.z < p.z - 1.2);
+  const goal = next < 0 ? L.path.at(-1) : distance(p, L.path[next]) < 2.5 && L.path[next + 1] ? L.path[next + 1] : L.path[next];
+  const frames = [0.2, 0.4, 0.65, 0.9, 1.15].map((t) => courseFrame(c.id, c, c.t + t));
+  const canJump = p.grounded && memory.clock - memory.lastJump > 0.45;
+  let bestScore = -Infinity, best = WAIT;
+  for (const [dx, dz] of [[0, 0], ...bearings]) {
+    for (const [speed, sprint, scale] of (dx || dz ? paces : [[0, false, 0]])) {
+      for (const jump of canJump ? [false, true] : [false]) {
+        let x = p.x, z = p.z, y = p.y, vx = p.vx - (p.driftX || 0), vz = p.vz - (p.driftZ || 0);
+        let driftX = p.driftX || 0, driftZ = p.driftZ || 0, vy = jump ? 5.5 : p.grounded ? 0 : p.vy, air = jump || !p.grounded;
+        let score = (memory.x * dx + memory.z * dz) * 0.4 - (jump ? 0.8 : 0) - (sprint ? 0 : 0.3);
+        let fell = false, landed = !jump;
+        for (let k = 0; k < SAMPLES && !fell; k++) {
+          // The choice is held through a jump or for the next third of a second, then the bot brakes.
+          const held = jump ? !landed : k < 7;
+          const grip = 1 - Math.exp(-(air ? (held ? 5.8 : 0.9) : 9) * SUB);
+          vx += ((held ? dx * speed : 0) - vx) * grip;
+          vz += ((held ? dz * speed : 0) - vz) * grip;
+          const decay = Math.exp(-SUB * (air ? 0.6 : 1.5));
+          driftX *= decay;
+          driftZ *= decay;
+          x += (vx + driftX) * SUB;
+          z += (vz + driftZ) * SUB;
+          if (air) {
+            vy -= 9.81 * SUB;
+            y += vy * SUB;
+          }
+          const floor = courseFloor(game, x, z, air ? y + 0.05 : y);
+          if (air) {
+            if (Number.isFinite(floor) && y <= floor && vy <= 0) { y = floor; air = false; vy = 0; landed = true; }
+            else if (y < L.floorY - 0.5) fell = true;
+          } else if (!Number.isFinite(floor)) { air = true; vy = 0; }
+          const check = CHECKS.get(k);
+          if (check == null) continue;
+          const frame = frames[check];
+          const hit = courseContact(frame, { x, y, z, vx, vz, grounded: !air });
+          if (hit) score -= hit.lethal ? 60 : hit.continuous ? 1.5 : 16 / (1 + check * 0.35);
+          if (frame.warnings.some((m) => m.style !== "mint" && m.level > 0.9 &&
+              Math.abs(x - m.x) < m.w / 2 + 0.3 && Math.abs(z - m.z) < m.d / 2 + 0.3)) score -= 1.1;
+        }
+        if (fell) score -= 90;
+        score -= Math.hypot(x - goal.x, z - goal.z) * 1.1;
+        if (score > bestScore) { bestScore = score; best = { x: dx * scale, z: dz * scale, jump, sprint }; }
+      }
+    }
+  }
+  return best;
+}
+
 // The host sets how many bots share the room (solo or a private room, never a public match).
 // Bots fill free seats; asking for fewer removes the newest ones.
 export function setBotCount(game, requesterId, count) {
@@ -254,7 +316,8 @@ export function createBotController(game) {
       if (clock < member.due && previousPhase === game.phase && inputs.has(p.id)) continue;
       member.due = clock + .17 + p.slot * .018;
       member.clock = clock;
-      const move = isCabinRide(game.flight) ? cabinBotInput(game,p,toggleCabinHold)
+      if (game.course?.warden === p.id) { inputs.delete(p.id); continue; }
+      const move = game.course ? courseInput(game,p,member) : isCabinRide(game.flight) ? cabinBotInput(game,p,toggleCabinHold)
         : game.flight ? flightInput(game,p,member) : islandInput(game,p,member,clock);
       if (move.jump) member.lastJump = clock;
       member.x = move.x;
