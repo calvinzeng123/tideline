@@ -84,13 +84,6 @@ const ribs = () => canvasTexture(256, 64, (g, w, h) => {
   g.fillStyle = "rgba(60,40,30,.18)";
   for (let i = 0; i < 40; i++) g.fillRect((i * 97) % w, (i * 53) % h, 3 + (i % 5), 2);
 });
-const fluted = () => canvasTexture(256, 64, (g, w, h) => {
-  for (let x = 0; x < w; x++) {
-    const v = 0.78 + 0.22 * Math.abs(Math.cos(x / w * Math.PI * 12));
-    g.fillStyle = `rgb(${Math.round(236 * v)},${Math.round(226 * v)},${Math.round(206 * v)})`;
-    g.fillRect(x, 0, 1, h);
-  }
-});
 
 // A box whose UVs tile by metres, so a texture keeps its scale on any size of block.
 function tiledBox(w, h, d, tile = 2.5) {
@@ -160,7 +153,6 @@ export function createCourseView(scene, id) {
     marble: pbr("/materials/granite", { color: 0xf1e6cf, roughness: 0.8 }),
     sandstone: pbr("/materials/regions/cobble", { color: 0xe9c995 }),
     ruinBrick: pbr("/materials/regions/brick", { color: 0xd9b98f }),
-    column: new T.MeshStandardMaterial({ map: own(fluted()), roughness: 0.7 }),
     neonBase: new T.MeshStandardMaterial({ color: 0x15121f, metalness: 0.6, roughness: 0.4 }),
     pierDeck: pbr("/materials/cargo/planks", { color: 0xb59a7c }),
     crate: pbr("/materials/cargo/planks", { color: 0xc9925a }),
@@ -233,7 +225,6 @@ export function createCourseView(scene, id) {
   const ribTex = tagMode ? own(ribs()) : null;
   const containerMats = tagMode ? [0xc8402f, 0x2f6fb8, 0x3c9a5a, 0xe08a2a].map((c) => new T.MeshStandardMaterial({ color: c, map: ribTex, metalness: 0.35, roughness: 0.6 })) : [];
   if (ribTex) ribTex.wrapS = ribTex.wrapT = T.RepeatWrapping;
-  if (m.column.map) m.column.map.wrapS = m.column.map.wrapT = T.RepeatWrapping;
   for (const b of L.blocks) {
     if (b.kind === "disc" || (colorMode && b.tone === "neon")) continue;
     const w = b.x1 - b.x0, d = b.z1 - b.z0, h = b.top - BASE;
@@ -482,7 +473,7 @@ export function createCourseView(scene, id) {
       // A fluted column on a square plinth, its capital square like its footprint.
       const foot = hillMode ? L.floorY : BASE;
       box(root, m.marble, cx, foot + 0.25, cz, w, 0.5, d, 1.3);
-      cyl(root, m.column, cx, (foot + 0.5 + b.top - 0.4) / 2, cz, w * 0.42, w * 0.47, b.top - 0.4 - foot - 0.5, 20);
+      cyl(root, m.marble, cx, (foot + 0.5 + b.top - 0.4) / 2, cz, w * 0.42, w * 0.47, b.top - 0.4 - foot - 0.5, 20);
       box(root, m.marble, cx, b.top - 0.2, cz, w + 0.15, 0.4, d + 0.15, 1.3);
       return;
     }
@@ -495,7 +486,10 @@ export function createCourseView(scene, id) {
         // Corner posts and the top rail in dark steel.
         for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
           box(root, m.iron, cx + sx * (w / 2 - 0.08), (y0 + y1) / 2, cz + sz * (d / 2 - 0.08), 0.18, y1 - y0, 0.18);
-        box(root, m.iron, cx, y1 - 0.06, cz, w + 0.02, 0.12, d + 0.02);
+        for (const e of [-1, 1]) {
+          box(root, m.iron, cx, y1 - 0.06, cz + e * (d / 2 - 0.05), w + 0.02, 0.12, 0.12);
+          box(root, m.iron, cx + e * (w / 2 - 0.05), y1 - 0.06, cz, 0.12, 0.12, d + 0.02);
+        }
         // Door bars on the short ends.
         const long = w > d;
         for (const e of [-1, 1]) for (const u of [-0.45, 0.45]) {
@@ -564,10 +558,10 @@ export function createCourseView(scene, id) {
     canvas.height = 512;
     const tex = own(new T.CanvasTexture(canvas));
     tex.colorSpace = T.SRGBColorSpace;
-    const sy = L.floorY + 6.5, sz = -H - 4;
-    for (const dx of [-7, 7]) cyl(deco, m.steel, dx, sy / 2, sz, 0.28, 0.34, sy + 3, 10);
-    box(deco, m.iron, 0, sy, sz - 0.25, 14.6, 7.6, 0.4);
-    const face = add(deco, keep(new T.PlaneGeometry(14, 7)), new T.MeshBasicMaterial({ map: tex }), 0, sy, sz);
+    const sy = L.floorY + 8.5, sz = -H - 9;
+    for (const dx of [-6.2, 6.2]) cyl(deco, m.steel, dx, sy / 2, sz - 0.3, 0.28, 0.34, sy + 2, 10);
+    box(deco, m.iron, 0, sy, sz - 0.25, 12.6, 6.6, 0.4);
+    const face = add(deco, keep(new T.PlaneGeometry(12, 6)), new T.MeshBasicMaterial({ map: tex }), 0, sy, sz);
     face.castShadow = false;
     screen = { canvas, tex, key: "" };
     for (let k = 0; k < 24; k++) {
@@ -612,10 +606,13 @@ export function createCourseView(scene, id) {
   if (hexMode) {
     const geo = keep(new T.CylinderGeometry(HEX_SIZE * 0.95, HEX_SIZE * 0.9, 0.5, 6));
     geo.rotateY(Math.PI / 6);
-    const tints = [0xe9f7ff, 0x9fe3f0, 0x6fb4ea];
+    const tints = [0xeef9ff, 0x9fe6ee, 0x7fb0f0];
+    const iceNormal = tex("/materials/lighthouse-plaster-normal.webp");
     L.layers.forEach((top, layer) => {
-      const mat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0.05, emissive: new T.Color(0x0a2030), transparent: true, opacity: 0.92 });
-      const mesh = new T.InstancedMesh(geo, mat, L.cells.length);
+      // Frosted tops, glassier blue flanks.
+      const frost = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0, normalMap: iceNormal, normalScale: new T.Vector2(0.6, 0.6) });
+      const flank = new T.MeshStandardMaterial({ color: 0x8fc3df, roughness: 0.2, metalness: 0.1, emissive: new T.Color(0x0b2a40) });
+      const mesh = new T.InstancedMesh(geo, [flank, frost, flank], L.cells.length);
       mesh.castShadow = mesh.receiveShadow = true;
       const base = new T.Color(tints[layer]);
       const dummy = new T.Object3D();
@@ -654,7 +651,7 @@ export function createCourseView(scene, id) {
     // Cliffs under the summit.
     for (let i = 0; i < 18; i++) {
       const a = i * TAU / 18, r = 15 + rand() * 4, size = 4 + rand() * 4;
-      const crag = add(deco, rock, m.granite, Math.cos(a) * r, L.floorY - size * 0.6, Math.sin(a) * r);
+      const crag = add(deco, rock, m.granite, Math.cos(a) * r, L.floorY - size * 0.95, Math.sin(a) * r);
       crag.scale.set(size, size * 1.2, size);
       crag.rotation.set(rand() * 3, rand() * 3, rand() * 3);
     }
@@ -667,7 +664,7 @@ export function createCourseView(scene, id) {
     fill.position.z = 0.001;
     zoneRing.add(fill);
     zoneRing.userData.fill = fillMat;
-    zoneBeam = add(root, keep(new T.CylinderGeometry(2.8, 2.8, 7, 48, 1, true)), new T.MeshBasicMaterial({ color: 0xffe7a0, transparent: true, opacity: 0.12, side: T.DoubleSide, depthWrite: false }));
+    zoneBeam = add(root, keep(new T.CylinderGeometry(2.8, 2.8, 7, 48, 1, true)), new T.MeshBasicMaterial({ color: 0xffe7a0, transparent: true, opacity: 0.08, side: T.DoubleSide, depthWrite: false }));
     zoneBeam.castShadow = zoneBeam.receiveShadow = false;
     const dashes = new T.Group();
     for (let k = 0; k < 16; k++) {
@@ -705,7 +702,7 @@ export function createCourseView(scene, id) {
     box(deco, m.orange, 0, L.floorY + 10.2, -14, 31, 0.9, 3.6);
     box(deco, m.iron, -3, L.floorY + 9.2, -14, 2.4, 1.2, 2.4);
     cyl(deco, m.steel, -3, L.floorY + 7.5, -14, 0.05, 0.05, 3, 6);
-    billboard(0, -22, "SHARK TAG", { bg: "#0d2c44", accent: "#ff5a4a" }, 14, L.floorY + 11);
+    billboard(0, -23, "SHARK TAG", { bg: "#0d2c44", accent: "#ff5a4a" }, 14, L.floorY + 14);
     const fin = new T.Shape();
     fin.moveTo(-0.45, 0);
     fin.quadraticCurveTo(0, 0.25, 0.25, 0.95);

@@ -1473,7 +1473,7 @@ function courseAfterMove(game, p, cause) {
   }
 }
 // Shark tag: the first shark is picked as the run starts and waits three seconds; then a touch turns a runner.
-export const SHARK_RELEASE = 3, SHARK_REACH = 0.95, SHARK_SPEED = 1.06, SHARK_TURN = 2.5;
+export const SHARK_RELEASE = 3, SHARK_REACH = 0.95, SHARK_SPEED = 1.04, SHARK_TURN = 4;
 function tagTick(game) {
   const c = game.course, L = courseLayout(TAG_ID);
   const field = game.players.filter((p) => c.runners[p.id] && p.space === "field");

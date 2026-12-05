@@ -1094,7 +1094,7 @@ function showCourseOutcome(next, report) {
   const time = (r) => kind === "score" ? r.progress + " 分"
     : kind === "tag" ? (r.shark ? "最初的鲨鱼" : r.progress == null ? "没被抓到" : "第 " + r.progress + " 秒被抓")
     : arena
-    ? (c.id === WALL_ID ? (r.out ? "穿过 " + r.progress + " 面墙后落水" : "穿过 " + r.progress + " 面墙 · 站到最后") : (r.out ? "坚持 " + r.progress + " s" : "留在台上"))
+    ? (c.id === WALL_ID ? (r.out ? "穿过 " + r.progress + " 面墙后落水" : "穿过 " + r.progress + " 面墙 · 站到最后") : (r.out ? "坚持 " + r.progress + " s" : c.id === LAST_ID ? "留在台上" : "坚持到最后"))
     : r.time != null ? r.time.toFixed(1) + " s" : r.out ? "出局 · " + r.progress + " m" : "检查点 " + r.cp + " · " + r.progress + " m";
   const members = $("#outcome-members");
   members.classList.add("course-ranking");
