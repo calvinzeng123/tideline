@@ -1,4 +1,4 @@
-import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_Y, cabinArrival, cabinBodyContact, cabinBreachLoad, cabinCeilingAt,
+import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_Y, cabinArrival, cabinBodyContact, cabinAirflow, cabinCeilingAt, GRIP_SECONDS, GRIP_REST_SECONDS,
   cabinConstrain, cabinFloorAt, cabinHandleAt, cabinHandlePoint, cabinWalkHeight,
   newCabin, updateCabin } from "./cabin.js";
 import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flightContact, isFlightChallenge } from "./flight.js";
@@ -147,7 +147,7 @@ export function newGame(code = "", seed = freshSeed(), mode = "classic") {
 
 function spawnPlayer(map, id, name, slot) {
   // Two open boarding lanes down the middle of the cabin avoid starting inside fixed seats.
-  const [dx, dz] = map.id==="cabin" ? [(slot%2 ? -.8 : .8), (Math.floor(slot/2)-2.5)*.91] : spawnOffsets[slot];
+  const [dx, dz] = map.id==="cabin" ? (({x,z})=>[x,z])(cabinArrival(null,slot)) : spawnOffsets[slot];
   const x = map.SPAWN.x + dx,
     z = map.SPAWN.z + dz;
   return {
@@ -705,12 +705,13 @@ function movePlayer(
   const length = Math.max(1, Math.hypot(x, z));
   x /= length;
   z /= length;
-  if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)) ||
-      game.cabin.breaks.some(e=>e.id===p.holdPanel))) delete p.holdPanel;
-  // In a cycle ride a grip tires: 2.5 s on the rail, then the hand slips for 1.2 s.
+  if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)))) delete p.holdPanel;
+  // In a cycle ride a grip tires with the draught it fights: in a calm lee a hold lasts about
+  // half a minute, in the stream by an open door barely three seconds. Then the hand slips briefly.
   if (game.cabin?.hard) {
     p.gripRest = Math.max(0, (p.gripRest || 0) - dt);
-    if (p.holdPanel != null && (p.gripTime = (p.gripTime || 0) + dt) >= GRIP_SECONDS) {
+    const strain = p.holdPanel != null ? gripStrain(game.cabin, p) : 0;
+    if (p.holdPanel != null && (p.gripTime = (p.gripTime || 0) + dt * strain) >= GRIP_SECONDS) {
       delete p.holdPanel;
       p.gripTime = 0;
       p.gripRest = GRIP_REST_SECONDS;
@@ -738,7 +739,7 @@ function movePlayer(
     if (game.cabin && machinery) {
       // Ground friction damps sliding. A latched passenger braces on a damped, compliant handrail.
       const load=(gripAnchor ? .15 : p.grounded ? .83 : 1)*dt;
-      const breach=cabinBreachLoad(game.cabin,p.x,p.y,p.z);
+      const breach=cabinAirflow(game.cabin,p.x,p.y,p.z);
       p.driftX+=(machinery.ax+breach.ax)*load; p.driftZ+=(machinery.az+breach.az)*load;
     }
     if (gripAnchor) {
@@ -1045,8 +1046,11 @@ const STORM_FIELDS = ["harbor", "farm", "freight", "research", "forest", "downto
 const STORM_ONSET = 0.7;
 const DECIDED_HOLD_SECONDS = 2.5;
 export const KNOCKDOWN_SECONDS = 2.2;
-export const GRIP_SECONDS = 2.5;
-export const GRIP_REST_SECONDS = 1.2;
+export { GRIP_SECONDS, GRIP_REST_SECONDS };
+// How fast a held rail tires the hand (1 = one second of grip per second).
+export function gripStrain(cabin, p) {
+  return clamp(0.15 + cabinAirflow(cabin, p.x, p.y, p.z).strength / 11, 0.15, 1.6);
+}
 function addPressureStorm(game) {
   if (game.secondaryDisaster || game.flight || game.groundPlan || !DISASTERS.includes(game.disaster)) return;
   if (game.pressure < STORM_ONSET || !STORM_FIELDS.includes(game.map.id)) return;

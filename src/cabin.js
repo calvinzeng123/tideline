@@ -4,15 +4,36 @@ export const CABIN_ID = "flight-cabin";
 // The subway car shares the cabin's bays, rails and breakup physics with its own ride.
 export const SUBWAY_ID = "subway-car";
 export const isCabinRide = (id) => id === CABIN_ID || id === SUBWAY_ID;
-export const CABIN_Y = 12, CABIN_WIDTH = 7.2, CABIN_LENGTH = 23;
+export const CABIN_Y = 12, CABIN_WIDTH = 7.2, CABIN_ROWS = 8, CABIN_BAY = 4.6;
+export const CABIN_LENGTH = CABIN_ROWS * CABIN_BAY;
 export const CABIN_CEILING = CABIN_Y + 3.35;
-const W = CABIN_WIDTH / 2, D = CABIN_LENGTH / 5, G = 9.81;
-export const CABIN_PANELS = Array.from({length:10}, (_,id) => ({
+const W = CABIN_WIDTH / 2, D = CABIN_BAY, G = 9.81;
+export const CABIN_PANELS = Array.from({length:CABIN_ROWS*2}, (_,id) => ({
   id, row:Math.floor(id/2), col:id%2, w:W, d:D,
-  x:(id%2-.5)*W, z:(Math.floor(id/2)-2)*D,
+  x:(id%2-.5)*W, z:(Math.floor(id/2)-(CABIN_ROWS-1)/2)*D,
 }));
-export const CABIN_SEATS = CABIN_PANELS.flatMap(p => [0,-1.65].map((offset,i)=>({
-  id:p.id*2+i,panel:p.id,x:p.col ? 2.39 : -2.39,z:p.z+offset,w:1.18,h:1.24,d:.82,
+// Bulkheads split the fuselage into four sections. Each leaves the central aisle open,
+// so air drawn towards an open door funnels through the aisle; the window bays behind
+// a bulkhead stay in its lee.
+export const PARTITION_GAP = .85, PARTITION_DEPTH = .24;
+export const CABIN_PARTITIONS = [-2*D, 0, 2*D];
+export const cabinSection = z => CABIN_PARTITIONS.filter(p => z > p).length;
+// Plug doors in the side wall: front, over-wing and rear, on both sides.
+export const DOOR_ROWS = [0, 3, 7], DOOR_HALF = .62, DOOR_HEIGHT = 2.05;
+export const CABIN_DOORS = DOOR_ROWS.flatMap((row,i) => [-1,1].map((side,j) => ({
+  id:i*2+j, row, side, x:side*W, z:(row-(CABIN_ROWS-1)/2)*D-1.3, half:DOOR_HALF,
+})));
+const doorRow = new Set(DOOR_ROWS);
+// A bay whose forward end meets a bulkhead has its first seat row replaced by a galley.
+const behindBulkhead = row => CABIN_PARTITIONS.some(p => Math.abs((row-(CABIN_ROWS-1)/2)*D - D/2 - p) < .01);
+export const CABIN_SEATS = CABIN_PANELS.flatMap(p => [0,-1.65]
+  .filter(offset => offset===0 || !(doorRow.has(p.row) || behindBulkhead(p.row)))
+  .map((offset,i)=>({
+    id:p.id*2+i,panel:p.id,x:p.col ? 2.39 : -2.39,z:p.z+offset,w:1.18,h:1.24,d:.82,
+  })));
+// Bulkhead walls behave like very tall seats for collision.
+const PARTITION_BLOCKS = CABIN_PARTITIONS.flatMap(z => [-1,1].map(side => ({
+  x:side*(PARTITION_GAP+W)/2, z, w:W-PARTITION_GAP, d:PARTITION_DEPTH, h:9,
 })));
 export const CABIN_LOOSE_SHAPES = {
   case:{w:.76,h:.48,d:.50}, cart:{w:.67,h:1.05,d:.85},
@@ -24,25 +45,30 @@ export function cabinPanelAt(x,z) {
   if (!(Math.abs(x)<W && Math.abs(z)<CABIN_LENGTH*.5)) return -1;
   return 2*Math.floor((z+CABIN_LENGTH*.5)/D) + Number(x>=0);
 }
-const intact = (cabin,id) => id>=0 && !cabin?.breaks.some(e=>e.id===id);
+// The floor itself never fails: the danger is the open doors.
 export function cabinFloorAt(cabin,x,z) {
-  return intact(cabin,cabinPanelAt(x,z)) ? CABIN_Y : -Infinity;
+  return cabinPanelAt(x,z)>=0 ? CABIN_Y : -Infinity;
 }
 export function cabinCeilingAt(cabin,x,z) {
   return Number.isFinite(cabinFloorAt(cabin,x,z)) ? CABIN_CEILING : null;
 }
 export function cabinHandlePoint(id) {
   const p=CABIN_PANELS[id];
-  return p && {x:p.col ? 3.53 : -3.53, y:CABIN_Y+1.35, z:p.z+1.48};
+  return p && {x:p.col ? 3.53 : -3.53, y:CABIN_Y+1.35, z:p.z+(behindBulkhead(p.row) ? -1.35 : 1.48)};
 }
 export function cabinHandleAt(cabin,p) {
   if (!cabin || !p?.alive || p.spectating || p.space==="safe" ||
       p.y<CABIN_Y-.12 || p.y>CABIN_Y+.65) return null;
-  const id=cabinPanelAt(p.x,p.z);
-  if (!intact(cabin,id)) return null;
-  const handle=cabinHandlePoint(id);
-  return Math.hypot(p.x-handle.x,p.z-handle.z)<=1.24 ? id : null;
+  let best=null, near=1.24;
+  for (const panel of CABIN_PANELS) {
+    const handle=cabinHandlePoint(panel.id), d=Math.hypot(p.x-handle.x,p.z-handle.z);
+    if (d<=near) { near=d; best=panel.id; }
+  }
+  return best;
 }
+// A cycle-ride grip: this many seconds of strain on the rail, then the hand slips briefly.
+export const GRIP_SECONDS = 4.5, GRIP_REST_SECONDS = 0.8;
+export const cabinDoorOpen = (cabin,id) => Boolean(cabin?.open?.some(e=>e.id===id && cabin.t>=e.at));
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const phase = (seed,n) => ((Math.imul(seed^n,2654435761)>>>0)/4294967296)*2*Math.PI;
 export function cabinPose(seed,t,kind="plane") {
@@ -75,86 +101,80 @@ function subwayPose(seed,t) {
   const heave=envelope*(.05*Math.sin(5.2*t+q)+.12*jolt);
   return {roll,pitch:surge*.006,heave,ax:-G*Math.sin(roll),az:surge,ay:envelope*1.6*jolt};
 }
-export function cabinBreachLoad(c,x,y,z) {
+// Air rushing out through the open doors, as an acceleration on a person (m/s²).
+// Inside a door's own section it pulls straight at the doorway. Elsewhere it funnels
+// down the aisle through each bulkhead opening on the way there, so the window bays in
+// the lee of a bulkhead stay nearly calm.
+export const SUCTION = 16;
+export function cabinAirflow(c,x,y,z) {
   let ax=0,az=0;
-  if(y<CABIN_Y-.3 || y>CABIN_CEILING+.3) return {ax,az};
-  const reach=c.hard ? 8 : 6, lasting=c.hard ? 2.6 : 1.1;
-  for (const e of c.breaks) {
-    const t=c.t-e.at;
-    if(t<0 || t>lasting) continue;
-    const q=CABIN_PANELS[e.id],dx=q.x-x,dz=q.z-z,d=Math.hypot(dx,dz);
-    if(d>reach)continue;
-    // Air initially escapes through the torn skin, then the pressure difference drops.
-    // A cycle ride keeps pulling longer and harder towards every fresh hole.
-    const pressure=(e.at===c.breaks[0].at ? 8.8 : 4.2)*(c.hard ? 1.6 : 1)*Math.exp(-(c.hard ? 1.25 : 3.2)*t)*(1-d/reach);
-    ax+=pressure*(dx/Math.max(.7,d)*.75+(q.col?1:-1)*.25);
-    az+=pressure*dz/Math.max(.7,d)*.75;
+  if(!c?.open?.length || y<CABIN_Y-.3 || y>CABIN_CEILING+.3) return {ax,az,strength:0};
+  const here=cabinSection(z), gain=c.suction ?? 1;
+  for (const e of c.open) {
+    const age=c.t-e.at;
+    if(age<0) continue;
+    const door=CABIN_DOORS[e.id], burst=1+1.6*Math.exp(-1.2*age), there=cabinSection(door.z);
+    let dx,dz,mag;
+    if(here===there) {
+      dx=door.x-x; dz=door.z-z;
+      const d=Math.max(.5,Math.hypot(dx,dz));
+      mag=SUCTION*gain*burst/(1+(d/5)**2);
+      dx/=d; dz/=d;
+      // At the threshold the stream carries you straight out.
+      if(Math.abs(x)>W-1.2 && Math.sign(x)===door.side && Math.abs(z-door.z)<door.half+.25) {
+        ax+=door.side*30*gain; continue;
+      }
+    } else {
+      const gz=CABIN_PARTITIONS[there>here ? here : here-1], crossings=Math.abs(there-here);
+      dx=-x; dz=gz-z;
+      const d=Math.max(.5,Math.hypot(dx,dz));
+      const lane=Math.max(Math.exp(-((x/1.4)**2)),Math.exp(-((d/2.2)**2)));
+      mag=SUCTION*gain*burst*.45**crossings*lane/(1+(d/6)**2);
+      dx/=d; dz/=d;
+    }
+    ax+=dx*mag; az+=dz*mag;
   }
-  return {ax,az};
+  return {ax,az,strength:Math.hypot(ax,az)};
 }
-export function cabinFragmentPose(seed,id,age) {
-  const p=CABIN_PANELS[id], side=p.col?1:-1, t=Math.max(0,age);
-  const a=phase(seed,id+43);
-  return {x:side*(.74+.74*Math.abs(Math.sin(a)))*t,
-    y:.24*t-.5*G*t*t, z:t*(1.45+1.6*Math.cos(a)),
-    rx:t*(.28+.42*Math.sin(a)), ry:t*.17*Math.cos(a),
-    rz:-side*t*(.97+.49*Math.abs(Math.sin(a)))};
-}
-function reachable(ids) {
-  const queue=[ids.values().next().value], seen=new Set(queue);
-  for(let i=0;i<queue.length;i++) for(const n of neighbors[queue[i]]) {
-    if(ids.has(n) && !seen.has(n)) { seen.add(n); queue.push(n); }
-  }
-  return seen.size===ids.size;
-}
-// Only the authority owns the shuffled plan. The network sees each wave at its warning.
+// Only the authority owns the plan. The network sees each door at its warning.
 const schedules=new WeakMap(), hunts=new WeakMap();
-function huntBay(c, plan, players) {
-  const keep=new Set(CABIN_PANELS.map(p=>p.id));
-  for(const e of plan) if(e.id!=null) keep.delete(e.id);
-  const removable=[...keep].filter(id=>{const left=new Set(keep);left.delete(id);return left.size>0 && reachable(left);});
-  const crowd=new Map();
+// In the cycle the next door to blow is chosen when its warning starts: one in the section
+// holding the most people, so nobody can camp in one spot all round.
+function huntDoor(plan, players) {
+  const taken=new Set(plan.filter(e=>e.id!=null).map(e=>e.id));
+  const closed=CABIN_DOORS.filter(d=>!taken.has(d.id));
+  if(!closed.length) return null;
+  const crowd=[0,0,0,0];
   for(const p of players) {
-    if(!p.alive || p.spectating || p.space==="safe") continue;
-    const id=cabinPanelAt(p.x,p.z);
-    if(id>=0) crowd.set(id,(crowd.get(id)||0)+1);
+    if(!p.alive || p.spectating || p.space==="safe" || Math.abs(p.x)>W) continue;
+    crowd[cabinSection(p.z)]++;
   }
-  const most=Math.max(0,...removable.map(id=>crowd.get(id)||0));
-  const pool=removable.filter(id=>(crowd.get(id)||0)===most);
-  return hunts.get(plan).choose(pool.length ? pool : removable);
+  const most=Math.max(...closed.map(d=>crowd[cabinSection(d.z)]));
+  const pool=closed.filter(d=>crowd[cabinSection(d.z)]===most);
+  return hunts.get(plan).choose(pool).id;
 }
-// `hunting`: in the cycle the next bay to go is chosen when its warning starts, picking
-// the most crowded bay that can drop without cutting the cabin in two. Nobody can camp.
 export function newCabin(duration, secret, hunting = false, kind = "plane") {
   let n=secret>>>0;
   const choose=items=>{
     n=(Math.imul(n,1664525)+1013904223)>>>0;
     return items[Math.floor(n/4294967296*items.length)];
   };
-  const keep=new Set(CABIN_PANELS.map(p=>p.id)), final=choose([...keep]);
-  const order=[];
-  while(keep.size>1) {
-    const removable=[...keep].filter(id=> {
-      if(id===final) return false;
-      const left=new Set(keep);left.delete(id);
-      return reachable(left);
-    });
-    const id=choose(removable); keep.delete(id); order.push(id);
+  // The expedition opens three fixed doors; the cycle hunts five, warning less each time
+// (4 s down to 3 s: enough to cross one bulkhead).
+  const count=hunting ? 5 : 3, first=4.3, last=duration-8;
+  const order=[...CABIN_DOORS.map(d=>d.id)];
+  for(let i=order.length-1;i>0;i--){const j=choose([...Array(i+1).keys()]);[order[i],order[j]]=[order[j],order[i]];}
+  const events=[];
+  for(let i=0;i<count;i++) {
+    const fall=first+(last-first)*i/(count-1);
+    const warn=hunting ? 4-1*i/(count-1) : 4.5;
+    events.push({id:hunting ? null : order[i],at:fall-warn,fall});
   }
-  // Even in the shorter expedition all 6 waves provide a full 3.4 s warning.
-  const groups=hunting ? [1,1,1,1,1,1,1,1,1] : [2,2,2,1,1,1], lead=3.4, first=4.3, last=duration-3.1;
-  const events=[]; let cursor=0;
-  groups.forEach((count,i)=>{
-    const fall=first+(last-first)*i/(groups.length-1);
-    // Cycle rides: the warning shrinks from 2.6 s on the first wave to 1.5 s on the last.
-    const warn=hunting ? 2.6-1.1*i/(groups.length-1) : lead;
-    for(let j=0;j<count;j++) events.push({id:hunting ? null : order[cursor++],at:fall-warn,fall});
-  });
   hunts.set(events, { choose });
   function item(id,kind,x,y,z,locked=false) {
     return {id,kind,x,y,z,vx:0,vy:0,vz:0,yaw:id*.79,rz:0,spin:0,locked};
   }
-  const cabin={kind,t:-8,warnings:[],breaks:[],...(hunting ? {hard:true,gain:1} : {}),loose:[
+  const cabin={kind,t:-8,warnings:[],open:[],suction:1,...(hunting ? {hard:true,gain:1} : {}),loose:[
     item(0,"cart",0,CABIN_Y+.525,-6.8),
     item(1,"case",2.32,CABIN_Y+2.42,4.8,true),
     item(2,"case",-2.32,CABIN_Y+2.42,-4.8,true),
@@ -168,19 +188,18 @@ export function updateCabin(game,dt) {
   if(game.phase!=="impact") return;
   c.t=machineTime(game,game.elapsed);
   const plan=schedules.get(c);
-  for(const e of plan) if(e.id==null && e.at<=c.t) e.id=huntBay(c,plan,game.players);
+  for(const e of plan) if(e.id==null && e.at<=c.t) e.id=huntDoor(plan,game.players) ?? -1;
   for(const e of plan) {
-    if(e.id==null) continue;
-    if(c.t+1e-7>=e.fall) {
-      if(!c.breaks.some(b=>b.id===e.id)) c.breaks.push({id:e.id,at:e.fall});
-    }
+    if(e.id==null || e.id<0) continue;
+    if(c.t+1e-7>=e.fall && !c.open.some(b=>b.id===e.id)) c.open.push({id:e.id,at:e.fall});
   }
-  c.warnings=plan.filter(e=>e.at<=c.t && c.t+1e-7<e.fall);
+  c.warnings=plan.filter(e=>e.id>=0 && e.at<=c.t && c.t+1e-7<e.fall).map(({id,at,fall})=>({id,at,fall}));
   const pose=cabinPose(game.seed,c.t,c.kind);
   if(c.hard){
-    // Rougher with pressure: up to twice the turbulence or braking, and a steady rain of luggage.
+    // Rougher and a stronger draught with pressure, plus a steady rain of luggage.
     const pressure=Number.isFinite(game.pressure) ? game.pressure : 0;
-    c.gain=Math.round((1+1.05*pressure)*100)/100;
+    c.gain=Math.round((1+.5*pressure)*100)/100;
+    c.suction=Math.round((1+.6*pressure)*100)/100;
     pose.ax*=c.gain; pose.az*=c.gain; pose.ay*=c.gain;
     throwLuggage(c,game.elapsed,pressure);
   }
@@ -189,29 +208,26 @@ export function updateCabin(game,dt) {
   return pose;
 }
 export function cabinArrival(cabin,slot) {
-  const usable=CABIN_PANELS.filter(p=>intact(cabin,p.id) &&
-    !cabin.warnings.some(w=>w.id===p.id));
-  const p=usable.reduce((best,q)=>Math.abs(q.z)<Math.abs(best.z)?q:best,usable[0]);
-  const x=(p.col?1:-1)*(.55+(slot%2)*.72),z=p.z+.63+Math.floor(slot/2)*.54;
+  // Board in the section without a door, along the aisle.
+  const x=(slot%2 ? 1 : -1)*.5, z=D*.5+.9+Math.floor(slot/2)*.7;
   return {x,y:CABIN_Y,z};
 }
 function wallConstraints(c,body,x,z,r) {
-  // Only surviving exterior skin blocks a sideways exit. Torn edges face open air.
+  // The skin blocks a sideways exit except through an open doorway, where air streams out.
   const hw=CABIN_WIDTH/2,hl=CABIN_LENGTH/2;
-  if(Math.abs(z)<hl && Math.abs(body.x)<=hw+.02) {
-    const edge=cabinPanelAt(Math.sign(x)*(hw-.02),z);
-    if(Math.abs(x)>hw-r && intact(c,edge)) x=Math.sign(x)*(hw-r);
+  if(Math.abs(z)<hl && Math.abs(body.x)<=hw+.02 && Math.abs(x)>hw-r) {
+    const side=Math.sign(x);
+    const door=CABIN_DOORS.find(d=>d.side===side && Math.abs(z-d.z)<d.half-r*.4 && cabinDoorOpen(c,d.id));
+    if(!door) x=side*(hw-r);
   }
-  if(Math.abs(x)<hw && Math.abs(body.z)<=hl+.02) {
-    const edge=cabinPanelAt(x,Math.sign(z)*(hl-.02));
-    if(Math.abs(z)>hl-r && intact(c,edge)) z=Math.sign(z)*(hl-r);
-  }
+  if(Math.abs(x)<hw && Math.abs(body.z)<=hl+.02 && Math.abs(z)>hl-r) z=Math.sign(z)*(hl-r);
   return {x,z};
 }
+const BLOCKS=[...CABIN_SEATS,...PARTITION_BLOCKS];
 function resolveSeats(c,body,x,z,r,feet) {
-  for (const s of CABIN_SEATS) {
+  for (const s of BLOCKS) {
     if(Math.abs(s.z-z)>s.d/2+r || Math.abs(s.x-x)>s.w/2+r ||
-       feet>=CABIN_Y+s.h-.035 || !intact(c,s.panel)) continue;
+       feet>=CABIN_Y+s.h-.035) continue;
     const a=clamp(x,s.x-s.w/2,s.x+s.w/2), b=clamp(z,s.z-s.d/2,s.z+s.d/2);
     const dx=x-a,dz=z-b,len=Math.hypot(dx,dz);
     if(len>=r)continue;
@@ -232,7 +248,7 @@ export function cabinWalkHeight(c,x,z,feet) {
   if(!Number.isFinite(floor) || feet<CABIN_Y-.09) return -Infinity;
   for(const s of CABIN_SEATS) {
     if(Math.abs(x-s.x)<=s.w/2+.06 && Math.abs(z-s.z)<=s.d/2+.06 &&
-       feet>=CABIN_Y+s.h-.04 && intact(c,s.panel)) floor=CABIN_Y+s.h;
+       feet>=CABIN_Y+s.h-.04) floor=CABIN_Y+s.h;
   }
   return floor;
 }
@@ -245,9 +261,10 @@ function stepLoose(c,b,pose,dt) {
   }
   const floorContact=Number.isFinite(support)&&before<=support+.04&&before>=support-.09;
   const drag=floorContact?(b.kind==="cart"?.16:.72):.09;
-  const breach=cabinBreachLoad(c,b.x,b.y,b.z);
-  b.vx=(b.vx+(pose.ax+breach.ax)*dt)*Math.exp(-drag*dt);
-  b.vz=(b.vz+(pose.az+breach.az)*dt)*Math.exp(-drag*dt);
+  // Luggage is lighter than a braced person for its area: the draught moves it more.
+  const air=cabinAirflow(c,b.x,b.y,b.z);
+  b.vx=(b.vx+(pose.ax+air.ax*1.25)*dt)*Math.exp(-drag*dt);
+  b.vz=(b.vz+(pose.az+air.az*1.25)*dt)*Math.exp(-drag*dt);
   b.vy+=(-G+pose.ay)*dt;
   let x=b.x+b.vx*dt,z=b.z+b.vz*dt;
   if(before>=CABIN_Y-.16) {
@@ -272,9 +289,7 @@ function throwLuggage(c,elapsed,pressure){
   spills.set(c,state);
   if(elapsed<state.next || c.loose.length>=12) return;
   state.next=elapsed+(4.2-2.8*pressure);
-  const intactBays=CABIN_PANELS.filter(p=>intact(c,p.id));
-  if(!intactBays.length) return;
-  const bay=intactBays[(state.serial*7)%intactBays.length], side=bay.col?1:-1, cart=state.serial%4===0;
+  const bay=CABIN_PANELS[(state.serial*7)%CABIN_PANELS.length], side=bay.col?1:-1, cart=state.serial%4===0;
   const shape=CABIN_LOOSE_SHAPES[cart ? "cart" : "case"];
   c.loose.push({id:++state.serial,kind:cart ? "cart" : "case",x:side*(cart ? .6 : 2.3),y:CABIN_Y+(cart ? shape.h/2+.02 : 2.42),z:bay.z,
     vx:-side*(cart ? 3.4 : 2.6),vy:cart ? 0 : .6,vz:(state.serial%2 ? 1 : -1)*(1.2+2*pressure),yaw:state.serial*.71,rz:0,spin:side*2.4,locked:false});

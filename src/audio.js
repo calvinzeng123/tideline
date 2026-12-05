@@ -1,4 +1,4 @@
-import {CABIN_PANELS} from "./cabin.js";
+import {CABIN_DOORS} from "./cabin.js";
 import {nearestVortex,quakeMotionAt} from "./storm-variants.js";
 import { CELL, CRACK_LEAD, failureAt, faultShift } from "./ground-collapse.js";
 import { waterHeightAt, vortexAt } from "./disasters.js";
@@ -127,14 +127,14 @@ let lastCabinWarning="", lastCabinBreak="";
 export function cabinSound(game,player,yaw,haptics) {
   const cabin=game.cabin;
   if (!cabin || game.phase!=="impact") return;
-  // A packet can announce two bays together. Play the nearest break once, in that direction.
+  // Play the nearest door alarm, and the nearest door blowing, once each, from its direction.
   for(const breaking of [false,true]) {
-    const events=breaking ? cabin.breaks : cabin.warnings;
+    const events=breaking ? (cabin.open||[]) : cabin.warnings;
     let near=null, distance=Infinity;
     for(const event of events) {
       const age=cabin.t-event.at;
       if(age<-.02 || age>.48)continue;
-      const p=CABIN_PANELS[event.id], d=Math.hypot(p.x-player.x,p.z-player.z);
+      const p=CABIN_DOORS[event.id], d=Math.hypot(p.x-player.x,p.z-player.z);
       if (d<distance) {near=event; distance=d;}
     }
     if(!near)continue;
@@ -143,7 +143,7 @@ export function cabinSound(game,player,yaw,haptics) {
     if(breaking)lastCabinBreak=token;else lastCabinWarning=token;
     if(haptics && breaking && distance<6 && typeof navigator!=="undefined")navigator.vibrate?.([38,28,75]);
     if(!enabled || context?.state!=="running")continue;
-    const p=CABIN_PANELS[near.id], pan=stereoSide(player,p.x,p.z,yaw);
+    const p=CABIN_DOORS[near.id], pan=stereoSide(player,p.x,p.z,yaw);
     const gain=.22/(1+distance*.09);
     if(breaking) {
       grain(0,.7,1240,gain,"lowpass",pan);

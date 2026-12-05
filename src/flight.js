@@ -20,16 +20,16 @@ export const FLIGHT_CHALLENGES = entries.map(([key,title,english,action,line,tip
 }));
 const ids = new Set(FLIGHT_CHALLENGES.map(s => s.id));
 export const CABIN_CHALLENGE = Object.freeze({
-  id: "flight-cabin", title: "客舱解体", english: "CABIN BREAKUP", icon: "cabin",
-  action: "看地板裂缝换位，在完整舱段稳住身体",
-  line: "气流把行李甩入过道，地板和舱壁随颠簸逐段脱落。",
-  tip: "沿过道移动。脚下亮起橙灯时，离开这段地板。靠近黄色扶手可抓稳，最后要留在仍与机身相连的舱段。",
+  id: "flight-cabin", title: "舱门失压", english: "CABIN DECOMPRESSION", icon: "cabin",
+  action: "躲开敞开舱门的气流，抓紧黄色扶手",
+  line: "高空中舱门接连被吹开，巨大的气流把人和行李往门外吸。",
+  tip: "舱门灯闪红就要开了，赶紧离开那一段。隔板背后、远离舱门的靠窗位风最小；靠近黄色扶手按 E 抓稳，强风里松手会被直接吸走。",
 });
 export const SUBWAY_CHALLENGE = Object.freeze({
   id: "subway-car", title: "地铁脱轨", english: "SUBWAY DERAIL", icon: "cabin",
-  action: "抓紧立柱，看地板裂缝换到还连着的车厢段",
-  line: "列车在隧道里急刹又猛冲，车厢地板一段段脱落，人群往哪里挤，哪里就先塌。",
-  tip: "急刹时人会往车头冲，急加速往车尾滑，靠近扶手抓稳。脚下亮起橙灯就立刻换段，别和大家挤在一起。",
+  action: "躲开被吹开的车门，抓紧扶手撑过气流",
+  line: "列车在隧道里高速冲撞，车门接连被气浪冲开，人群被往门外吸。",
+  tip: "车门灯闪红就要开了，先躲到隔断背后没有门的一段。急刹往车头冲、急加速往车尾滑，靠近扶手按 E 抓稳，强风里别松手。",
 });
 export const isFlightChallenge = id => ids.has(id) || id === CABIN_CHALLENGE.id || id === SUBWAY_CHALLENGE.id;
 

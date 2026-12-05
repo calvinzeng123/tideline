@@ -1,6 +1,6 @@
 import { flightTime } from "./pressure.js";
 import { createEvolvingView } from "./evolving-view.js";
-import { CABIN_ID,SUBWAY_ID,isCabinRide,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,cabinFloorAt,cabinPose,cabinWalkHeight } from "./cabin.js";
+import { CABIN_ID,SUBWAY_ID,isCabinRide,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,CABIN_PARTITIONS,PARTITION_GAP,PARTITION_DEPTH,cabinFloorAt,cabinPose,cabinWalkHeight } from "./cabin.js";
 import {createCabinView} from "./cabin-view.js";
 import { createFlightView } from "./flight-view.js";
 import { flightFrame } from "./flight.js";
@@ -125,7 +125,9 @@ function createActors(scene, camera, map, canvas) {
     for(let i=1;i<=samples;i++) {
       cameraProbe.lerpVectors(camFocus,end,i/samples);
       const {x,y,z}=cameraProbe;
-      if(attachedSkin(cabin,x,z) && (Math.abs(x)>cabinCameraX || Math.abs(z)>cabinCameraZ ||
+      // Bulkheads block the boom too, except through their open aisle.
+      const bulkhead=Math.abs(x)>PARTITION_GAP-.22 && CABIN_PARTITIONS.some(w=>Math.abs(z-w)<PARTITION_DEPTH/2+.3);
+      if(attachedSkin(cabin,x,z) && (Math.abs(x)>cabinCameraX || Math.abs(z)>cabinCameraZ || bulkhead ||
         y>cabinCameraCeiling(x) || y<CABIN_Y+1.41)){
         end.lerp(camFocus,1-(i-1)/samples);
         break;

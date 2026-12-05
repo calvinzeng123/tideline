@@ -5,7 +5,7 @@ import { addPlayer, newGame, startFieldPractice, stepGame } from "../src/sim.js"
 import { addSoloBots, createBotController } from "../src/bots.js";
 import { openSession } from "../src/network.js";
 import { flightFrame, flightDeckHeight } from "../src/flight.js";
-import { CABIN_ID, cabinPanelAt, newCabin } from "../src/cabin.js";
+import { CABIN_ID, cabinAirflow, newCabin } from "../src/cabin.js";
 
 function advance(game, drive, input, seconds) {
   for (let i = 0; i < Math.round(seconds * 60); i++) {
@@ -118,7 +118,7 @@ test("an exposed bot takes the moving ball's impulse and actually falls from the
   assert.equal(g.hostId,human.id);
 });
 
-test("a cabin crew braces, evacuates fractured bays and reaches the final supporting floor", () => {
+test("a cabin crew moves out of warned sections, holds calm rails and outlasts every open door", () => {
   const g = newGame("",111,"expedition"), input = new Map();
   const pilot = addPlayer(g,"pilot","试飞员");
   addSoloBots(g,3);
@@ -126,23 +126,16 @@ test("a cabin crew braces, evacuates fractured bays and reaches the final suppor
   g.cabin = newCabin(26,16767121);
   g.seed = 387;
   const drive = createBotController(g), crew = g.players.slice(1);
-  const held = new Map();
-  let relocated = false;
-  for (let i=0; i<34*60 && g.cabin.breaks.length<9; i++) {
+  const held = new Set();
+  for (let i=0; i<34*60 && g.cabin.open.length<3; i++) {
     drive(input);
     stepGame(g,input);
-    for (const member of crew) {
-      if (member.holdPanel!=null) held.set(member.id,member.holdPanel);
-      const previous = held.get(member.id);
-      const current = cabinPanelAt(member.x,member.z);
-      if (previous!=null && current>=0 && current!==previous &&
-          g.cabin.warnings.some(w=>w.id===previous)) relocated = true;
-    }
+    for (const member of crew) if (member.holdPanel!=null) held.add(member.id);
   }
-  assert.equal(g.cabin.breaks.length,9);
-  assert.ok(held.size>0 && relocated,"at least one crew member lets go and moves clear of a warning");
-  const broken = new Set(g.cabin.breaks.map(b=>b.id));
-  assert.ok(crew.every(member=>member.alive && member.space==="field" &&
-    !broken.has(cabinPanelAt(member.x,member.z))));
+  assert.equal(g.cabin.open.length,3);
+  for (let i=0; i<3*60; i++) { drive(input); stepGame(g,input); }
+  assert.equal(held.size,crew.length,"every bot grabs a rail");
+  assert.ok(crew.every(member=>member.alive && member.space==="field" && Math.abs(member.x)<3.6));
+  assert.ok(crew.every(member=>cabinAirflow(g.cabin,member.x,member.y,member.z).strength<6));
   assert.ok(!input.has(pilot.id));
 });

@@ -1,4 +1,4 @@
-import { CABIN_LENGTH, CABIN_PANELS, CABIN_WIDTH, CABIN_Y, cabinPose } from "./cabin.js";
+import { CABIN_DOORS, CABIN_LENGTH, CABIN_PANELS, CABIN_PARTITIONS, CABIN_SEATS, CABIN_WIDTH, CABIN_Y, PARTITION_GAP, cabinAirflow, cabinDoorOpen, cabinHandlePoint, cabinPose } from "./cabin.js";
 
 // The cabin is narrow. A wider transverse scale keeps the port and starboard
 // floor panels distinct on the small circular touch-control display.
@@ -8,50 +8,46 @@ export function drawCabinRadar(ctx, size, state, selfId, yaw) {
   const sx = size * .48 / CABIN_WIDTH, sz = size * .77 / CABIN_LENGTH;
   const x = meters => size / 2 + meters * sx;
   const z = meters => size / 2 + meters * sz;
-  const gaps = new Set(cabin?.breaks?.map(mark => mark.id));
-  const warnings = new Map(cabin?.warnings?.map(mark => [mark.id, mark]));
+  const warned = new Set(cabin?.warnings?.map(mark => mark.id));
   const time = cabin?.t ?? 0;
   ctx.save();
   ctx.fillStyle = "#112c37";
   ctx.fillRect(0, 0, size, size);
+  // Floor, tinted by the draught: calm is the floor colour, a stream turns red.
+  const step = .6;
+  for (let gx = -CABIN_WIDTH/2; gx < CABIN_WIDTH/2 - 1e-6; gx += step) {
+    for (let gz = -CABIN_LENGTH/2; gz < CABIN_LENGTH/2 - 1e-6; gz += step) {
+      const k = cabin ? Math.min(1, cabinAirflow(cabin, gx+step/2, CABIN_Y+1, gz+step/2).strength / 14) : 0;
+      ctx.fillStyle = `rgb(${Math.round(96+150*k)},${Math.round(125-70*k)},${Math.round(128-80*k)})`;
+      ctx.fillRect(x(gx), z(gz), step*sx+.6, step*sz+.6);
+    }
+  }
+  ctx.fillStyle = "#809b99";
+  for (const seat of CABIN_SEATS)
+    ctx.fillRect(x(seat.x-seat.w/2), z(seat.z-seat.d/2), seat.w*sx, Math.max(2, seat.d*sz));
+  // Bulkheads with the aisle open in the middle.
+  ctx.fillStyle = "#e6efe9";
+  for (const wall of CABIN_PARTITIONS) for (const side of [-1,1]) {
+    const a = side*PARTITION_GAP, b = side*CABIN_WIDTH/2;
+    ctx.fillRect(Math.min(x(a),x(b)), z(wall)-1.5, Math.abs(x(b)-x(a)), 3);
+  }
+  // Grab rails.
   for (const panel of CABIN_PANELS) {
-    const left = x(panel.x - panel.w/2), top = z(panel.z - panel.d/2);
-    const w = panel.w*sx, h = panel.d*sz, gone = gaps.has(panel.id);
-    const mark = warnings.get(panel.id);
-    ctx.fillStyle = gone ? "#193b4a" : mark ? "#b96525" : "#607d80";
-    ctx.fillRect(left+1, top+1, w-2, h-2);
-    ctx.strokeStyle = gone ? "#658690" : mark ? "#ffe8a0" : "#b1caca";
-    ctx.lineWidth = expanded ? 2.2 : 1.3;
-    ctx.setLineDash(gone ? [3,4] : []);
-    ctx.strokeRect(left+1.2, top+1.2, w-2.4, h-2.4);
-    ctx.setLineDash([]);
-    if (mark && !gone) {
-      ctx.save();
-      ctx.beginPath(); ctx.rect(left+2,top+2,w-4,h-4); ctx.clip();
-      ctx.strokeStyle = Math.sin(time*6)>0 ? "#fadc83" : "#e4b160";
-      ctx.lineWidth = expanded ? 2.5 : 1.6;
-      const spacing = Math.max(5,size*.032);
-      ctx.beginPath();
-      for (let i = -h; i < w; i += spacing) {
-        ctx.moveTo(left+i,top+h);
-        ctx.lineTo(left+i+h,top);
-      }
-      ctx.stroke(); ctx.restore();
-      if (expanded) {
-        const seconds = Math.max(0,Math.ceil(mark.fall-time));
-        ctx.font = "bold 15px sans-serif";
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillStyle = "#532d19";
-        ctx.fillRect(left+w*.5-14,top+h*.5-10,28,20);
-        ctx.fillStyle = "#fff5c9";
-        ctx.fillText(seconds+"s",left+w*.5,top+h*.5);
-      }
-    } else if (!gone) {
-      // Two seat rows along each window; the clear strip always faces the aisle.
-      ctx.fillStyle = "#809b99";
-      const seatX = left + (panel.col===0 ? .11 : .49) * w;
-      for (const fraction of [.24,.61])
-        ctx.fillRect(seatX,top+fraction*h,w*.40,Math.max(2,h*.12));
+    const rail = cabinHandlePoint(panel.id);
+    ctx.fillStyle = "#ffc34f";
+    ctx.fillRect(x(rail.x)-(expanded?4:2.5), z(rail.z)-(expanded?7:4.5), expanded?8:5, expanded?14:9);
+  }
+  // Doors: grey shut, flashing while warned, red once open.
+  for (const door of CABIN_DOORS) {
+    const isOpen = cabinDoorOpen(cabin, door.id), alarm = warned.has(door.id);
+    ctx.fillStyle = isOpen ? "#ff5a3c" : alarm ? (Math.sin(time*12) > 0 ? "#ffd65c" : "#ff8a2c") : "#9db2b5";
+    const w = expanded ? 9 : 6;
+    ctx.fillRect(door.side > 0 ? x(CABIN_WIDTH/2) - w/2 : x(-CABIN_WIDTH/2) - w/2, z(door.z-door.half), w, door.half*2*sz);
+    if (alarm && expanded) {
+      const mark = cabin.warnings.find(w => w.id === door.id);
+      ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fff5c9";
+      ctx.fillText(Math.max(0, Math.ceil(mark.fall-time)) + "s", x(door.side*CABIN_WIDTH/2) - door.side*18, z(door.z));
     }
   }
   if (expanded) {

@@ -4,6 +4,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import { contactShadow } from "./avatar.js";
 import { createRagdoll, ragdollDriver } from "./ragdoll.js";
+import { cabinHandlePoint } from "./cabin.js";
 
 // Quaternius base characters on the Universal Animation Library rig (same bone names),
 // dressed in a painted jumpsuit. One shared download per file; every player clones it.
@@ -111,7 +112,25 @@ export function createHero(skin, slot = 0) {
   const materials = [];
   let model, mixer, loops, once, removed = false;
   let gait = 0, phase = (slot * 0.29) % 1, lastYaw = null, turnRate = 0, acceleration = 0;
-  let air = 0, swim = 0, wasAirborne = false, dead = false;
+  let air = 0, swim = 0, wasAirborne = false, dead = false, brace = 0;
+  // Both arms reach for a cabin grab rail while the player holds it (same as the rescuer rig).
+  const hands = [];
+  const target = new THREE.Vector3(), wrist = new THREE.Vector3(), localTarget = new THREE.Vector3();
+  const aimRotation = new THREE.Quaternion(), identity = new THREE.Quaternion();
+  function reachRail(handle, strength) {
+    for (const { hand, joints, offset } of hands) {
+      target.set(handle.x, handle.y, handle.z + offset);
+      for (let pass = 0; pass < 2; pass++) {
+        for (const { bone } of joints) {
+          hand.getWorldPosition(wrist);
+          bone.worldToLocal(wrist).normalize();
+          bone.worldToLocal(localTarget.copy(target)).normalize();
+          aimRotation.setFromUnitVectors(wrist, localTarget);
+          bone.quaternion.multiply(aimRotation.slerp(identity, 1 - strength));
+        }
+      }
+    }
+  }
 
   const files = ["hero-" + skin.body + ".glb", "motions.glb", "hair-" + skin.hair + ".glb", ...(skin.extra ? ["hair-" + skin.extra + ".glb"] : [])];
   const ready = Promise.all(files.map(asset))
@@ -130,6 +149,11 @@ export function createHero(skin, slot = 0) {
       });
       for (const hair of hairs) attachHair(model, hair.scene, materials);
       body.add(model);
+      for (const [side, offset] of [["l", -0.11], ["r", 0.11]]) {
+        const hand = model.getObjectByName("hand_" + side);
+        const bones = ["lowerarm_", "upperarm_"].map((key) => model.getObjectByName(key + side));
+        if (hand && bones.every(Boolean)) hands.push({ hand, offset, joints: bones.map((bone) => ({ bone, original: bone.quaternion.clone() })) });
+      }
       mixer = new THREE.AnimationMixer(model);
       const clip = (name) => motions.animations.find((a) => a.name === name);
       const action = (name, loop = true) => {
@@ -205,7 +229,13 @@ export function createHero(skin, slot = 0) {
     loops.air.setEffectiveWeight(air * (dead ? 0 : 1));
     loops.swim.setEffectiveWeight(swim * moving * (dead ? 0 : 1));
     loops.tread.setEffectiveWeight(swim * (1 - moving) * (dead ? 0 : 1));
+    // Constant tracks may skip writes: restore the arms before the mixer so the reach never accumulates.
+    for (const { joints } of hands) for (const { bone, original } of joints) bone.quaternion.copy(original);
     mixer.update(dt);
+    for (const { joints } of hands) for (const entry of joints) entry.original.copy(entry.bone.quaternion);
+    const handle = player.holdPanel != null && !down ? cabinHandlePoint(player.holdPanel) : null;
+    brace = M.damp(brace, handle ? 1 : 0, 14, dt);
+    if (handle) reachRail(handle, brace);
 
     const yaw = root.rotation.y;
     if (lastYaw != null && dt > 0) {

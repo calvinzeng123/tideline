@@ -2,8 +2,9 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
-  CABIN_Y, CABIN_PANELS, CABIN_SEATS, CABIN_LOOSE_SHAPES,
-  cabinHandlePoint, cabinPose, cabinFragmentPose
+  CABIN_Y, CABIN_PANELS, CABIN_SEATS, CABIN_LOOSE_SHAPES, CABIN_ROWS, CABIN_LENGTH, CABIN_WIDTH,
+  CABIN_DOORS, CABIN_PARTITIONS, PARTITION_GAP, PARTITION_DEPTH, DOOR_HALF, DOOR_HEIGHT,
+  cabinHandlePoint, cabinPose, cabinAirflow
 } from "./cabin.js";
 import { createFlightBackdrop } from "./flight-view.js";
 import { createTunnelBackdrop } from "./tunnel-view.js";
@@ -124,9 +125,15 @@ function curvePoints(z,y,w,h,r) {
   }
   return points;
 }
+// The door (if any) cut into this bay's side wall, in bay-local z.
+function bayDoor(panel) {
+  const door=CABIN_DOORS.find(d=>d.row===panel.row && (d.side>0)===(panel.col===1));
+  return door && {...door, z0:door.z-panel.z-door.half, z1:door.z-panel.z+door.half};
+}
 function shell(panel, solid, emissive, primitive) {
   const sign=Math.sign(panel.x), cx=panel.x, hw=panel.d/2,side=(y,offset=0)=>sign*(sideRadius(y)+offset)-cx;
-  const zs=[-1.52,-.45,.62];
+  const door=bayDoor(panel);
+  const zs=door ? [.62] : [-1.52,-.45,.62];
   // Upper/lower lobes and interior insulation share the same profile as the real window cutouts.
   function strip(y0,y1,z0,z1,color,offset=0) {
     const pts=[[side(y0,offset),y0,z0],[side(y1,offset),y1,z0],[side(y1,offset),y1,z1],[side(y0,offset),y0,z1]];
@@ -134,12 +141,24 @@ function shell(panel, solid, emissive, primitive) {
     solid.add(geo,color,[0,0,0]);geo.dispose();
   }
   for(const [y0,y1] of [[-.22,0],[0,.60],[.60,.97],[2.06,2.50],[2.50,2.90],[2.90,3.16],[3.16,3.33],[3.33,3.39]]){
-    strip(y0,y1,-hw,hw,y0<.6?"#98a8a6":cream);
-    strip(y0,y1,-hw,hw,y0<.1?teal:y0<.97?"#acc2bd":"#d5e2db",.085);
+    // Below the door head the wall is split around the doorway.
+    const spans=door && y0>=0 && y1<=DOOR_HEIGHT+.02 ? [[-hw,door.z0],[door.z1,hw]] : [[-hw,hw]];
+    for(const [a,b] of spans){
+      strip(y0,y1,a,b,y0<.6?"#98a8a6":cream);
+      strip(y0,y1,a,b,y0<.1?teal:y0<.97?"#acc2bd":"#d5e2db",.085);
+    }
+  }
+  if(door){
+    // The window band is solid forward of the doorway; the doorway itself is open.
+    strip(.97,2.06,-hw,door.z0,cream); strip(.97,2.06,-hw,door.z0,"#d5e2db",.085);
+    // A painted frame and a red-and-yellow sill mark the doorway from inside.
+    for(const z of [door.z0,door.z1]) solid.box("#c99a3a",side(1.02,.05),1.02,z,.16,2.05,.09);
+    solid.box("#c99a3a",side(2.06,.05),2.08,(door.z0+door.z1)/2,.16,.09,door.z1-door.z0+.1);
+    for(let i=0;i<5;i++) solid.box(i%2?"#f2c230":"#c2372b",side(.02,-.18),.012,door.z0+(i+.5)*(door.z1-door.z0)/5,.42,.02,(door.z1-door.z0)/5);
   }
   // Each window is an actual aperture, with a reveal through to the surrounding air.
   for(const [idx,z] of zs.entries()) {
-    const a=idx===0?-hw:(z+zs[idx-1])/2,b=idx===2?hw:(z+zs[idx+1])/2;
+    const a=door ? door.z1 : idx===0?-hw:(z+zs[idx-1])/2,b=idx===zs.length-1?hw:(z+zs[idx+1])/2;
     const shape=new T.Shape([new T.Vector2(a,.97),new T.Vector2(b,.97),new T.Vector2(b,2.06),new T.Vector2(a,2.06)]);
     const cut=curvePoints(z,1.53,.79,.91,.255);
     const hole=new T.Path(cut.map(([s,y])=>new T.Vector2(s,y)));hole.closePath();shape.holes=[hole];shape.closePath();
@@ -224,8 +243,8 @@ function makeLabel(bag, textures, label, pos, width, height, facing) {
   bag.add(surface,"white",pos,[1,1,1],[0,facing,0]);surface.dispose();
 }
 function bulkhead(panel,b,lit,labels,textures) {
-  if(panel.row!==0 && panel.row!==4)return;
-  const back=panel.row===4, end=(back?1:-1)*panel.d/2, sign=Math.sign(panel.x), cx=panel.x;
+  if(panel.row!==0 && panel.row!==CABIN_ROWS-1)return;
+  const back=panel.row===CABIN_ROWS-1, end=(back?1:-1)*panel.d/2, sign=Math.sign(panel.x), cx=panel.x;
   const toward=back?-1:1;
   // This end bulkhead tears with its own half-bay, including the half door.
   for(const [y0,y1] of [[0,.6],[.6,1.22],[1.22,1.95],[1.95,2.5],[2.5,2.9],[2.9,3.16],[3.16,3.33],[3.33,3.39]]) {
@@ -245,7 +264,7 @@ function bulkhead(panel,b,lit,labels,textures) {
 }
 
 function wing(panel,b,primitive){
-  if(panel.row!==2)return;
+  if(panel.row!==4)return;
   const sign=Math.sign(panel.x), cx=panel.x;
   // The wing slopes down from below the cabin floor, beyond its pressure shell.
   const chords=[[3.5,-.70,-1.8,2.75],[6.4,-1.09,-1.2,2.85],[12.7,-2.11,1.6,3.65],[13.2,-2.20,2.1,3.45]];
@@ -371,8 +390,27 @@ function cabinBay(panel,primitive,m,textures,subway=false) {
     }
     const mesh=tear.finish(part,m.solid,false);mesh.visible=false;shears.push({neighbor,mesh});
   }
-  return {part,warning:light,warningMaterial:wm,crack,sling,shears};
+  // A plug door: it swings out on its arm and slides forward along the fuselage when it blows.
+  let hatch=null;
+  const door=bayDoor(panel);
+  if(door){
+    const leaf=primitive.bag(), len=door.z1-door.z0, mid=(door.z0+door.z1)/2;
+    leaf.pad("#dfe3dc",0,DOOR_HEIGHT/2,0,.12,DOOR_HEIGHT-.04,len-.04);
+    leaf.pad("#b9c4c0",-sign*.07,DOOR_HEIGHT/2,0,.05,DOOR_HEIGHT-.22,len-.2);
+    leaf.box("#41565c",-sign*.11,1.12,0,.06,.36,.12);
+    leaf.box(copper,-sign*.12,1.12,len*.28,.05,.08,.32);
+    leaf.box("#bfe9ef",-sign*.02,1.53,0,.02,.36,.3);
+    hatch=new T.Group();hatch.position.set(side0(panel,DOOR_HEIGHT/2),0,mid);part.add(hatch);
+    leaf.finish(hatch,m.solid);
+    const lamp=primitive.bag();
+    for(const z of [door.z0-.12,door.z1+.12]) lamp.box("#ff6a2a",side0(panel,1.4)-sign*.08,2.2,z,.05,.16,.08);
+    lamp.box("#ffd54a",side0(panel,2.2)-sign*.08,2.22,mid,.05,.06,len);
+    const lampMat=m.warn.clone(), lamps=lamp.finish(part,lampMat,false); lamps.visible=false;
+    hatch.userData={door,lamps,lampMat,home:hatch.position.clone()};
+  }
+  return {part,warning:light,warningMaterial:wm,crack,sling,shears,hatch};
 }
+const side0=(panel,y)=>Math.sign(panel.x)*sideRadius(y)-panel.x;
 
 function looseModel(kind,primitive,m) {
   const shape=CABIN_LOOSE_SHAPES[kind],box=new T.Group(),b=primitive.bag();
@@ -402,6 +440,83 @@ function looseModel(kind,primitive,m) {
   return box;
 }
 
+// Bulkheads across the cabin: two walls with the aisle open between them. A galley
+// face with a grab rail sign; the window corners in their lee are the calm spots.
+function partitions(primitive,m,subway) {
+  const group=new T.Group(), b=primitive.bag(), lit=primitive.bag();
+  const face=subway ? "#c9d4dc" : "#cfd4c8", trimmed=subway ? "#8fa3b3" : "#8a9a94";
+  for(const z of CABIN_PARTITIONS) for(const side of [-1,1]) {
+    const x0=side*PARTITION_GAP, x1=side*(CABIN_WIDTH/2-.05), w=Math.abs(x1-x0), cx=(x0+x1)/2;
+    if(subway){
+      // Glass draught screens on a steel frame.
+      b.box(trimmed,cx,1.6,z,w,.06,PARTITION_DEPTH);
+      b.box(trimmed,x0+side*.03,1.45,z,.06,2.9,PARTITION_DEPTH);
+      b.box("#9fb8c6",cx,.6,z,w,1.2,PARTITION_DEPTH*.6);
+      b.box("#bcd3df",cx,2.3,z,w,1.3,PARTITION_DEPTH*.35);
+    } else {
+      b.box(face,cx,1.45,z,w,2.9,PARTITION_DEPTH);
+      b.box(trimmed,x0+side*.04,1.45,z,.08,2.92,PARTITION_DEPTH+.04);
+      b.box("#6d7f80",cx,.06,z,w,.12,PARTITION_DEPTH+.02);
+      for(const dz of [-1,1]) {
+        b.box("#3f5a5e",cx+side*.2,1.55,z+dz*(PARTITION_DEPTH/2+.01),w*.55,.62,.02);
+        lit.box("#8fe0a8",cx+side*.2,1.98,z+dz*(PARTITION_DEPTH/2+.012),w*.45,.07,.012);
+      }
+    }
+  }
+  b.finish(group,m.solid);lit.finish(group,m.emit,false);
+  group.position.y=Y;
+  return group;
+}
+// Nose, tail cone, fin and engines give the airliner its outline from the windows and doors.
+function airframe(primitive,m) {
+  const group=new T.Group();
+  const skin=new T.MeshStandardMaterial({color:0xe4e8e2,roughness:.5,metalness:.25});
+  const profile=(r0,len,tip)=>{const pts=[];for(let i=0;i<=12;i++){const t=i/12;pts.push(new T.Vector2(Math.max(tip,r0*Math.sqrt(1-t*t*.96)),t*len));}return pts;};
+  const nose=new T.Mesh(new T.LatheGeometry(profile(3.62,6.5,.25),24),skin);
+  nose.rotation.x=-Math.PI/2;nose.position.set(0,Y+1.55,-CABIN_LENGTH/2);group.add(nose);
+  const tail=new T.Mesh(new T.LatheGeometry(profile(3.62,9,.5),24),skin);
+  tail.rotation.x=Math.PI/2;tail.position.set(0,Y+1.55,CABIN_LENGTH/2);tail.scale.set(1,1,.8);group.add(tail);
+  const fin=new T.Mesh(new T.BoxGeometry(.35,6.5,5.2),new T.MeshStandardMaterial({color:0x155567,roughness:.5}));
+  fin.position.set(0,Y+6.8,CABIN_LENGTH/2+5.2);fin.rotation.x=-.42;group.add(fin);
+  for(const side of [-1,1]){
+    const stab=new T.Mesh(new T.BoxGeometry(6.5,.22,2.6),skin);stab.position.set(side*4.6,Y+3,CABIN_LENGTH/2+6.4);stab.rotation.y=side*.32;group.add(stab);
+    const engine=new T.Mesh(new T.CylinderGeometry(1.15,1.0,4.2,18),new T.MeshStandardMaterial({color:0x8e9ea3,roughness:.45,metalness:.5}));
+    engine.rotation.x=Math.PI/2;engine.position.set(side*7.2,Y-2.4,1.6);group.add(engine);
+  }
+  return {group,dispose(){group.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});}};
+}
+// Streaks carried by the draught. Each is a short line along the local airflow; in calm
+// air they fade out, so the streams and the quiet corners can be read at a glance.
+function airStreaks(root) {
+  const N=420, pos=new Float32Array(N*6), col=new Float32Array(N*6), seeds=[];
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.BufferAttribute(pos,3));
+  geo.setAttribute("color",new T.BufferAttribute(col,3));
+  const mat=new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.85,depthWrite:false});
+  const lines=new T.LineSegments(geo,mat);lines.frustumCulled=false;root.add(lines);
+  let rnd=1;const random=()=>((rnd=Math.imul(rnd,1664525)+1013904223>>>0)/4294967296);
+  const spawn=s=>{s.x=(random()-.5)*(CABIN_WIDTH-.6);s.z=(random()-.5)*(CABIN_LENGTH-.6);s.y=Y+.2+random()*2.4;s.age=random()*1.2;};
+  for(let i=0;i<N;i++){const s={};spawn(s);seeds.push(s);}
+  function update(cabin,dt) {
+    const any=cabin?.open?.length>0;
+    lines.visible=any;
+    if(!any) return;
+    for(let i=0;i<N;i++){
+      const s=seeds[i], a=cabinAirflow(cabin,s.x,s.y,s.z), v=a.strength;
+      s.age+=dt;
+      if(v<1.2 || s.age>1.6 || Math.abs(s.x)>CABIN_WIDTH/2+1.5 || Math.abs(s.z)>CABIN_LENGTH/2) { spawn(s); s.age=0; }
+      const speed=Math.min(14,v*.75), ux=a.ax/(v||1), uz=a.az/(v||1);
+      s.x+=ux*speed*dt; s.z+=uz*speed*dt;
+      const len=Math.min(1.1,.12+v*.04);
+      pos.set([s.x,s.y,s.z,s.x-ux*len,s.y,s.z-uz*len],i*6);
+      const k=Math.min(1,v/14)*Math.min(1,s.age*4);
+      col.set([.75*k,.9*k,1*k,0,0,0],i*6);
+    }
+    geo.attributes.position.needsUpdate=true;geo.attributes.color.needsUpdate=true;
+  }
+  return {update,dispose(){geo.dispose();mat.dispose();}};
+}
+
 export function createCabinView(scene,seed,kind="plane") {
   const subway=kind==="subway";
   const root=new T.Group(),primitive=shapes(),textures=createTextures();
@@ -422,8 +537,12 @@ export function createCabinView(scene,seed,kind="plane") {
   }
   const bays=CABIN_PANELS.map(p=>cabinBay(p,primitive,m,textures,subway));
   for(const bay of bays)root.add(bay.part);
+  root.add(partitions(primitive,m,subway));
+  const frame=subway ? null : airframe(primitive,m);
+  if(frame) root.add(frame.group);
+  const streaks=airStreaks(root);
   if(subway){
-    // Grab poles down the aisle; each belongs to its bay so it falls with the floor.
+    // Grab poles down the aisle, one per bay.
     const poleMat=new T.MeshStandardMaterial({color:0xe9edf1,metalness:.9,roughness:.2});
     const poleGeo=new T.CylinderGeometry(.035,.035,3.3,8);
     m.pole=poleMat;
@@ -433,67 +552,50 @@ export function createCabinView(scene,seed,kind="plane") {
       bays[p.id].part.add(pole);
     }
   }
-  // Cabin luminaires keep the enclosed aisle lit after the overhead skin casts
-  // its shadow. Three pools follow surviving fixtures, fading as the bus fails.
-  const lights=[0,2,4].map((row,i)=>{
-    const light=new T.PointLight(subway ? 0xe6f3ff : i===1?0xffe0b1:0xffefdc,0,9,1.65);
-    root.add(light);return {row,light};
+  // Cabin luminaires: one pool per section between bulkheads.
+  const lights=[1,3,4,6].map((row,i)=>{
+    const light=new T.PointLight(subway ? 0xe6f3ff : i===2?0xffe0b1:0xffefdc,19,11,1.65);
+    light.position.set(0,Y+2.94,(row-(CABIN_ROWS-1)/2)*CABIN_PANELS[0].d);
+    root.add(light);return light;
   });
   const loose=new Map();
-  // Tiny insulation flecks peeling out of a broken frame are rendered as one batch.
-  const chips=new T.InstancedMesh(new T.BoxGeometry(1,1,1),new T.MeshStandardMaterial({vertexColors:false,color:0xb8ab8c,roughness:.65,side:T.DoubleSide}),CABIN_PANELS.length*6);
-  chips.count=0;chips.frustumCulled=false;root.add(chips);
-  const dummy=new T.Object3D();
+  let lastClock=null;
   function update(state,elapsed=state?.t??0,clock=elapsed) {
     const pose=cabinPose(seed,elapsed,kind);
     backdrop.update(clock,pose.pitch,pose.roll,pose.heave);
-    const notices=state?.warnings||[], broken=state?.breaks||[];
-    chips.count=0;
-    const gone=new Set(broken.map(e=>e.id));
-    for(const {row,light} of lights){
-      const active=CABIN_PANELS.filter(p=>p.row===row&&!gone.has(p.id));
-      light.intensity=active.length?19:0;
-      if(active.length)light.position.set(active.reduce((sum,p)=>sum+p.x,0)/active.length,Y+2.94,active[0].z);
-    }
+    const dt=lastClock==null ? 0 : Math.min(.1,Math.max(0,clock-lastClock));lastClock=clock;
+    const notices=state?.warnings||[], open=state?.open||[];
+    const airborne=state ? {...state,t:elapsed} : null;
+    streaks.update(airborne,dt);
     for(const p of CABIN_PANELS){
-      const bay=bays[p.id],wall=bay.part,drop=broken.find(e=>e.id===p.id),warning=notices.find(e=>e.id===p.id);
-      const age=drop ? Math.max(0,elapsed-drop.at) : 0;
-      wall.visible=!drop || age<3.35;
-      if(!wall.visible)continue;
-      wall.position.set(p.x,Y,p.z);
-      wall.rotation.set(0,0,0);
-      for(const {neighbor,mesh} of bay.shears)mesh.visible=Boolean(drop)||gone.has(neighbor);
-      bay.warning.visible=Boolean(warning && !drop);
-      bay.crack.visible=bay.warning.visible;
-      const stress=warning?clamp((elapsed-warning.at)/Math.max(.1,warning.fall-warning.at),0,1):0;
-      if(bay.warning.visible){
-        const pulse=.5+.5*Math.sin(elapsed*(8+10*stress));
-        bay.warningMaterial.opacity=.34+.63*pulse;
-        bay.crack.geometry.setDrawRange(0,2*Math.ceil((.2+stress*.8)*bay.crack.geometry.attributes.position.count/2));
-        wall.rotation.z=Math.sign(p.x)*.012*stress*Math.sin(elapsed*23+p.id);
-        wall.position.y-=.065*stress*stress;
+      const bay=bays[p.id];
+      const hatch=bay.hatch, door=hatch?.userData.door;
+      const warning=door && notices.find(e=>e.id===door.id), opened=door && open.find(e=>e.id===door.id && elapsed>=e.at);
+      bay.warning.visible=Boolean(warning);
+      bay.crack.visible=false;
+      if(warning){
+        const stress=clamp((elapsed-warning.at)/Math.max(.1,warning.fall-warning.at),0,1);
+        bay.warningMaterial.opacity=.34+.63*(.5+.5*Math.sin(elapsed*(8+10*stress)));
       }
-      // The overhead oxygen mask uncoils as the panel is stressed. The hose
-      // swings relative to its anchor during acceleration and on separation.
-      const extension=drop ? 1 : warning ? Math.min(1,(elapsed-warning.at)*2.7) : .075;
+      if(hatch){
+        const lamps=hatch.userData.lamps;
+        lamps.visible=Boolean(warning||opened);
+        hatch.userData.lampMat.opacity=warning ? .5+.5*Math.sin(elapsed*14) : .9;
+        const age=opened ? elapsed-opened.at : -1, sign=Math.sign(p.x);
+        // Out on its arm, then forward along the skin.
+        const out=clamp(age/.35,0,1), slide=clamp((age-.25)/.6,0,1);
+        hatch.position.set(hatch.userData.home.x+sign*.55*out,0,hatch.userData.home.z-1.35*slide);
+        hatch.rotation.y=sign*.12*out;
+        hatch.position.y=warning ? Math.sin(elapsed*31)*.01 : 0;
+      }
+      // Oxygen masks drop once any door is open; they swing in the draught.
+      const extension=open.some(e=>elapsed>=e.at) ? 1 : notices.length ? Math.min(1,(elapsed-notices[0].at)*2.7) : .075;
+      const air=airborne ? cabinAirflow(airborne,p.x,Y+2,p.z) : {ax:0,az:0};
+      bay.sling.visible=!subway;
       bay.sling.scale.set(1,Math.max(.075,extension),1);
-      bay.sling.rotation.z=clamp(-pose.ax*.052,-.37,.37)+Math.sin(clock*4+p.id)*.085*extension;
-      bay.sling.rotation.x=clamp(pose.az*.05,-.28,.28)+Math.cos(clock*3.3+p.id)*.08*extension;
-      if(drop){
-        const f=cabinFragmentPose(seed,p.id,age);
-        wall.position.x+=f.x;wall.position.y+=f.y;wall.position.z+=f.z;
-        wall.rotation.set(f.rx,f.ry,f.rz);
-        for(let j=0;j<6;j++){
-          const sgn=Math.sign(p.x),jv=(j*1.618+p.id*.37)%1;
-          dummy.position.set(p.x+sgn*(jv*2.4+.4+age*(1.2+j*.2)),
-            Y+(j%3)*.72+age*(.75+jv*2.4)-.5*9.81*age*age,p.z+(jv-.45)*4+age*(jv-.5)*3.1);
-          dummy.rotation.set(age*(1.3+j),age*(.6+j*.3),age*(j*.8-1));
-          dummy.scale.set(.07+.04*j,.038,.17+.035*j);dummy.updateMatrix();
-          chips.setMatrixAt(chips.count++,dummy.matrix);
-        }
-      }
+      bay.sling.rotation.z=clamp(-(pose.ax+air.ax*.4)*.052,-.7,.7)+Math.sin(clock*4+p.id)*.085*extension;
+      bay.sling.rotation.x=clamp((pose.az+air.az*.4)*.05,-.6,.6)+Math.cos(clock*3.3+p.id)*.08*extension;
     }
-    chips.visible=chips.count>0;if(chips.count)chips.instanceMatrix.needsUpdate=true;
     for(const o of state?.loose||[]){
       if(!loose.has(o.id)){const mesh=looseModel(o.kind,primitive,m);root.add(mesh);loose.set(o.id,mesh);}
       const mesh=loose.get(o.id);mesh.visible=o.y>Y-35;
@@ -502,11 +604,11 @@ export function createCabinView(scene,seed,kind="plane") {
     for(const [id,mesh] of loose) if(!state?.loose?.some(o=>o.id===id))mesh.visible=false;
   }
   function dispose(){
-    scene.remove(root);backdrop.dispose();
+    scene.remove(root);backdrop.dispose();streaks.dispose();frame?.dispose();
     root.traverse(o=>{if(o.geometry)o.geometry.dispose();});
-    for(const bay of bays)bay.warningMaterial.dispose();
+    for(const bay of bays){bay.warningMaterial.dispose();bay.hatch?.userData.lampMat.dispose();}
     Object.values(m).forEach(material=>material.dispose());
-    chips.material.dispose();primitive.dispose();textures.dispose();chips.dispose();
+    primitive.dispose();textures.dispose();
   }
   return {update,dispose};
 }
