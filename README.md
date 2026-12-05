@@ -129,6 +129,17 @@ npm start
 
 开发时保持 Node 服务运行，在另一终端执行 `npm run dev`。Vite 将 /api 与 WebSocket 代理至 4173。项目也提供同源 Cloudflare Workers + Durable Objects 实现。单独部署前端时可用 VITE_ROOM_SERVER 指定房间服务地址。
 
+## 部署
+
+线上地址：<https://tideline.45q6mmm655.workers.dev>
+
+Cloudflare Workers Builds 已连接本仓库。只要推送或合并到 `main`，就会自动执行 `npm run build` 和 `npx wrangler deploy`（构建变量 `NODE_VERSION=22`），不需要手动部署。构建进度和日志在 Cloudflare 后台 `tideline` → 部署 中查看；构建配置在 设置 → 构建。
+
+- 想上线：把改动合并到 `main` 并推送。
+- 不想上线：只推到其他分支（未开启非生产分支构建）。
+- 本机手动部署（备用）：`npm run deploy`，首次会打开浏览器登录 Cloudflare。
+- Claude 云端会话不要直接运行 `npm run deploy`：会话的网络代理会替换静态文件上传用的临时凭证，上传会 401。改为推送到 `main`；需要查看或手动触发构建时，在「tideline」云端环境里用 Cloudflare Builds API（该环境存有 `api.cloudflare.com` 的令牌）。
+
 ## 素材
 
 人物使用 Grab3D 以 CC0 发布的带骨骼模型，详见[角色来源](public/characters/CREDITS.md)。材质包含 17 组带 1K 与 2K 底色、法线和粗糙度的 PBR 材质。天空和山脊取自实拍场景，并随灾况切换天气，详见[地平线与天气素材](public/fx/CREDITS.md)。室内外和各地貌使用本地打包的免费扫描贴图，来源见[地区材质](public/materials/regions/CREDITS.md)、[地表](public/materials/biomes/CREDITS.md)、[建筑](public/materials/BUILDINGS-CREDITS.md)和[木箱](public/materials/cargo/CREDITS.md)。安全岛入口封面、灾害图鉴与火焰图集使用 ImageGen 生成。游玩画面、室内场景、风柱、波浪、破坏与人物均实时渲染。依赖和字体许可见 public/licenses。
