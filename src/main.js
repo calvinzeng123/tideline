@@ -215,35 +215,26 @@ const mapGroups = [
   { title: "解体与塌陷", items: [entry(CABIN_CHALLENGE), entry(scenarioById[SUBWAY_ID], CABIN_ID), entry(collapseEntry, "quake")] },
 ];
 const mapById = Object.fromEntries(mapGroups.flatMap((g) => g.items).map((m) => [m.id, m]));
-const setup = { mode: "solo", pick: null, tab: 0, form: "standard" };
+// Second level: the random cycle by default. Choosing one map is a third level of its own.
+const setup = { mode: "solo", pick: null, tab: 0, form: "standard", view: "main" };
 function openSetup(mode) {
-  setup.mode = mode;
+  Object.assign(setup, { mode, view: "main" });
   renderSetup();
 }
 function renderSetup() {
+  if (setup.view === "maps") return renderMapPicker();
   const solo = setup.mode === "solo", pick = mapById[setup.pick] || null;
-  const card = (m) =>
-    '<button type="button" class="map-card" data-action="setup-pick" data-id="' + m.id + '" aria-pressed="' + (m.id === setup.pick) + '">' +
-    '<span class="map-photo" style="background-image:url(/art/' + m.art + '.webp)"></span>' +
-    '<span class="map-name">' + icon(m.icon) + m.title + "</span></button>";
   const variant = pick && practiceFields[pick.id] ? HAZARD_VARIANTS[practiceFields[pick.id].variant] : null;
   const note = !pick
     ? "每回合随机抽一张地图，越往后越难。"
     : solo ? "只练这一张地图，出局后可以马上重来。" : "第一回合固定这张地图，之后每回合随机。";
   const html =
-    '<div class="room-setup"><div class="setup-maps">' +
-    '<button type="button" class="map-random" data-action="setup-pick" data-id="" aria-pressed="' + !pick + '">' +
-    icon("grid") + "<span><strong>随机轮回</strong><small>推荐 · 每回合随机一种灾害，越来越难</small></span></button>" +
-    '<div class="setup-label">或者指定地图</div>' +
-    '<div class="map-tabs" role="tablist">' + mapGroups.map((g, i) =>
-      '<button type="button" role="tab" data-action="setup-tab" data-tab="' + i + '" aria-selected="' + (i === setup.tab) + '">' +
-      g.title + "<small>" + g.items.length + "</small></button>").join("") + "</div>" +
-    '<div class="map-grid">' + mapGroups[setup.tab].items.map(card).join("") + "</div></div>" +
-    '<aside class="setup-side">' +
-    '<div class="setup-poster" style="background-image:url(/art/' + (pick ? pick.art : "archipelago") + '.webp)"><span>' +
-    (pick ? "指定地图" : "随机轮回") + "</span><strong>" + (pick ? pick.title : "每回合随机") + "</strong></div>" +
-    '<p class="setup-chosen">已选：<b>' + (pick ? pick.title : "随机轮回") + "</b></p>" +
+    '<div class="room-setup">' +
+    '<div class="setup-map"><div class="setup-poster" style="background-image:url(/art/' + (pick ? pick.art : "archipelago") + '.webp)"><span>' +
+    (pick ? "指定地图" : "默认") + "</span><strong>" + (pick ? pick.title : "随机轮回") + "</strong></div>" +
     '<p class="setup-tip">' + (pick ? pick.tip : "海啸、龙卷、山火、机翼机关、客舱失压……每回合抽一张，撑到倒计时归零或成为最后站着的人。") + "</p>" +
+    '<div class="setup-map-actions"><button type="button" class="button secondary" data-action="setup-maps">' + icon("grid") + (pick ? "换一张地图" : "指定地图") + "</button>" +
+    (pick ? '<button type="button" class="button ghost" data-action="setup-random">改回随机轮回</button>' : "") + "</div></div>" +
     (variant ? '<div class="setup-forms" role="group" aria-label="灾害形式">' +
       [["standard", "常规"], ["variant", "演练 · " + variant.name]].map(([form, label]) =>
         '<button type="button" data-action="setup-form" data-form="' + form + '" aria-pressed="' + (setup.form === form) + '">' + label + "</button>").join("") +
@@ -252,12 +243,23 @@ function renderSetup() {
     (solo ? '<span class="bot-stepper home-bots" data-bot-stepper data-bot-label="电脑队友">' + stepperHtml(savedBots(), "", "电脑队友") + "</span>"
       : '<p class="setup-note">进房后可以加电脑队友，把房间码发给朋友。</p>') +
     '<button class="button primary" data-action="setup-start">' + icon(solo ? "play" : "users") + (solo ? "开始练习" : "创建房间") + "</button>" +
-    "</aside></div>";
-  const list = body.querySelector(".setup-maps"), top = modal.scrollTop;
-  const scroll = list ? list.scrollTop : 0;
-  show(solo ? "单人练习" : "创建房间", solo ? "选择地图" : "房间设置", html, "setup");
-  modal.scrollTop = top;
-  body.querySelector(".setup-maps").scrollTop = scroll;
+    "</div>";
+  show(solo ? "单人练习" : "创建房间", solo ? "单人设置" : "房间设置", html, "setup");
+}
+function renderMapPicker() {
+  const card = (m) =>
+    '<button type="button" class="map-card" data-action="setup-pick" data-id="' + m.id + '" aria-pressed="' + (m.id === setup.pick) + '">' +
+    '<span class="map-photo" style="background-image:url(/art/' + m.art + '.webp)"></span>' +
+    '<span class="map-name">' + icon(m.icon) + m.title + "</span>" +
+    '<span class="map-line">' + m.line + "</span></button>";
+  const html =
+    '<div class="map-picker"><button type="button" class="solo-link setup-back" data-action="setup-back">‹ 返回' +
+    (setup.mode === "solo" ? "单人练习" : "创建房间") + "</button>" +
+    '<div class="map-tabs" role="tablist">' + mapGroups.map((g, i) =>
+      '<button type="button" role="tab" data-action="setup-tab" data-tab="' + i + '" aria-selected="' + (i === setup.tab) + '">' +
+      g.title + "<small>" + g.items.length + "</small></button>").join("") + "</div>" +
+    '<div class="map-grid">' + mapGroups[setup.tab].items.map(card).join("") + "</div></div>";
+  show("指定地图", setup.mode === "solo" ? "单人练习 / 选择地图" : "创建房间 / 选择地图", html, "setup");
 }
 function startSetup() {
   const pick = setup.pick, solo = setup.mode === "solo";
@@ -1600,13 +1602,19 @@ document.addEventListener("click", (e) => {
     case "playlists": showPlaylists(); break;
     case "setup-solo": openSetup("solo"); break;
     case "setup-room": openSetup("room"); break;
-    case "setup-pick": {
-      const id = e.target.closest("[data-id]").dataset.id || null;
-      setup.pick = setup.pick === id ? null : id;
-      setup.form = "standard";
+    case "setup-maps": {
+      // Open on the tab that holds the current map.
+      const tab = mapGroups.findIndex((g) => g.items.some((m) => m.id === setup.pick));
+      Object.assign(setup, { view: "maps", tab: tab < 0 ? setup.tab : tab });
       renderSetup();
       break;
     }
+    case "setup-back": setup.view = "main"; renderSetup(); break;
+    case "setup-random": setup.pick = null; renderSetup(); break;
+    case "setup-pick":
+      Object.assign(setup, { pick: e.target.closest("[data-id]").dataset.id, form: "standard", view: "main" });
+      renderSetup();
+      break;
     case "setup-tab": setup.tab = Number(e.target.closest("[data-tab]").dataset.tab); renderSetup(); break;
     case "setup-form": setup.form = e.target.closest("[data-form]").dataset.form; renderSetup(); break;
     case "setup-start": startSetup(); break;
