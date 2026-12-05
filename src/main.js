@@ -206,36 +206,66 @@ function showDisasterEntry(id, preferredForm = "variant") {
     "guide",
   );
 }
-// The cycle's card pool, grouped for the lobby: one group at a time behind tabs.
-// Each card opens its guide and single practice.
-const entry = (s, open, art = s.id) => ({ id: s.id, title: s.title, icon: s.icon, art, line: s.action, open });
-const poolGroups = [
-  { title: "自然灾害", items: scenarios.map((s) => entry(s, "scenario")) },
-  { title: "机翼机关", items: FLIGHT_CHALLENGES.map((s) => entry(s, "mission")) },
-  { title: "解体与塌陷", items: [
-    entry(CABIN_CHALLENGE, "mission"),
-    entry(scenarioById[SUBWAY_ID], "mission", CABIN_ID),
-    { ...entry(collapseEntry, "collapse", "quake"), icon: "quake" },
-  ] },
+// Room setup, the second step after picking solo practice or a friends' room: like opening
+// a room in an online game, choose a random cycle or one map, then start.
+const entry = (s, art = s.id) => ({ id: s.id, title: s.title, icon: s.icon, art, line: s.action, tip: s.tip });
+const mapGroups = [
+  { title: "自然灾害", items: scenarios.map((s) => entry(s)) },
+  { title: "机翼机关", items: FLIGHT_CHALLENGES.map((s) => entry(s)) },
+  { title: "解体与塌陷", items: [entry(CABIN_CHALLENGE), entry(scenarioById[SUBWAY_ID], CABIN_ID), entry(collapseEntry, "quake")] },
 ];
-let poolTab = 0;
-function renderPool() {
-  $("#pool-tabs").innerHTML = poolGroups.map((group, i) =>
-    '<button role="tab" data-pool-tab="' + i + '" aria-selected="' + (i === poolTab) + '">' + group.title +
-    "<small>" + group.items.length + "</small></button>").join("");
-  $("#pool").innerHTML = poolGroups[poolTab].items.map((item) =>
-    '<button class="pool-item" data-pool="' + item.open + '" data-id="' + item.id + '" aria-label="查看' + item.title + '的躲法">' +
-    '<span class="pool-photo" style="background-image:url(/art/' + item.art + '.webp)"></span>' +
-    '<span class="pool-body"><span class="pool-name">' + icon(item.icon) + item.title + "</span>" +
-    '<span class="pool-line">' + item.line + "</span></span></button>").join("");
+const mapById = Object.fromEntries(mapGroups.flatMap((g) => g.items).map((m) => [m.id, m]));
+const setup = { mode: "solo", pick: null, tab: 0, form: "standard" };
+function openSetup(mode) {
+  setup.mode = mode;
+  renderSetup();
 }
-renderPool();
-$("#pool-tabs").addEventListener("click", (e) => {
-  const tab = e.target.closest("[data-pool-tab]");
-  if (!tab) return;
-  poolTab = Number(tab.dataset.poolTab);
-  renderPool();
-});
+function renderSetup() {
+  const solo = setup.mode === "solo", pick = mapById[setup.pick] || null;
+  const card = (m) =>
+    '<button type="button" class="map-card" data-action="setup-pick" data-id="' + m.id + '" aria-pressed="' + (m.id === setup.pick) + '">' +
+    '<span class="map-photo" style="background-image:url(/art/' + m.art + '.webp)"></span>' +
+    '<span class="map-name">' + icon(m.icon) + m.title + "</span></button>";
+  const variant = pick && practiceFields[pick.id] ? HAZARD_VARIANTS[practiceFields[pick.id].variant] : null;
+  const note = !pick
+    ? "每回合随机抽一张地图，越往后越难。"
+    : solo ? "只练这一张地图，出局后可以马上重来。" : "第一回合固定这张地图，之后每回合随机。";
+  const html =
+    '<div class="room-setup"><div class="setup-maps">' +
+    '<button type="button" class="map-random" data-action="setup-pick" data-id="" aria-pressed="' + !pick + '">' +
+    icon("grid") + "<span><strong>随机轮回</strong><small>推荐 · 每回合随机一种灾害，越来越难</small></span></button>" +
+    '<div class="setup-label">或者指定地图</div>' +
+    '<div class="map-tabs" role="tablist">' + mapGroups.map((g, i) =>
+      '<button type="button" role="tab" data-action="setup-tab" data-tab="' + i + '" aria-selected="' + (i === setup.tab) + '">' +
+      g.title + "<small>" + g.items.length + "</small></button>").join("") + "</div>" +
+    '<div class="map-grid">' + mapGroups[setup.tab].items.map(card).join("") + "</div></div>" +
+    '<aside class="setup-side">' +
+    '<div class="setup-poster" style="background-image:url(/art/' + (pick ? pick.art : "archipelago") + '.webp)"><span>' +
+    (pick ? "指定地图" : "随机轮回") + "</span><strong>" + (pick ? pick.title : "每回合随机") + "</strong></div>" +
+    '<p class="setup-chosen">已选：<b>' + (pick ? pick.title : "随机轮回") + "</b></p>" +
+    '<p class="setup-tip">' + (pick ? pick.tip : "海啸、龙卷、山火、机翼机关、客舱失压……每回合抽一张，撑到倒计时归零或成为最后站着的人。") + "</p>" +
+    (variant ? '<div class="setup-forms" role="group" aria-label="灾害形式">' +
+      [["standard", "常规"], ["variant", "演练 · " + variant.name]].map(([form, label]) =>
+        '<button type="button" data-action="setup-form" data-form="' + form + '" aria-pressed="' + (setup.form === form) + '">' + label + "</button>").join("") +
+      "</div>" + (setup.form === "variant" ? '<p class="setup-note">' + variant.tip + "</p>" : "") : "") +
+    '<p class="setup-note">' + note + "</p>" +
+    (solo ? '<span class="bot-stepper home-bots" data-bot-stepper data-bot-label="电脑队友">' + stepperHtml(savedBots(), "", "电脑队友") + "</span>"
+      : '<p class="setup-note">进房后可以加电脑队友，把房间码发给朋友。</p>') +
+    '<button class="button primary" data-action="setup-start">' + icon(solo ? "play" : "users") + (solo ? "开始练习" : "创建房间") + "</button>" +
+    "</aside></div>";
+  const list = body.querySelector(".setup-maps"), top = modal.scrollTop;
+  const scroll = list ? list.scrollTop : 0;
+  show(solo ? "单人练习" : "创建房间", solo ? "选择地图" : "房间设置", html, "setup");
+  modal.scrollTop = top;
+  body.querySelector(".setup-maps").scrollTop = scroll;
+}
+function startSetup() {
+  const pick = setup.pick, solo = setup.mode === "solo";
+  if (!pick) connect(solo ? "solo" : "create");
+  else if (pick === FAULT_COLLAPSE) solo ? connect("solo", "", "quake", "collapse") : connect("create", "", pick);
+  else if (isFlightChallenge(pick)) solo ? connect("solo", "", pick, "standard") : connect("create", "", pick);
+  else solo ? connect("solo", "", pick, setup.form) : connect("create", "", setup.form === "standard" ? "standard:" + pick : pick);
+}
 drawIcons();
 updateSoundButton();
 updatePointsBadge();
@@ -741,10 +771,14 @@ function processState(next) {
   $("#dock-panel").hidden = next.phase !== "lobby";
   if (next.phase === "lobby") {
     const host = session.id === next.hostId;
+    // A host who picked a map in the room setup sees it named here.
+    const first = next.openingField ? String(next.openingField).replace(/^standard:/, "") : null;
+    const firstName = first && (mapById[first]?.title || first) +
+      (Object.hasOwn(practiceFields, first) && !String(next.openingField).startsWith("standard:") ? "（演练）" : "");
     $("#dock-mode-description").textContent =
-      next.mode === "classic"
-        ? "每回合随机一种灾害，越到最后越凶。"
-        : "连续穿越七岛，可以靠近队友救援。";
+      next.mode !== "classic"
+        ? "连续穿越七岛，可以靠近队友救援。"
+        : firstName ? "第一回合：" + firstName + "，之后每回合随机。" : "每回合随机一种灾害，越到最后越凶。";
 
     $("#dock-roster").textContent = !session.code
       ? (session.botCount ? "1 名玩家 · " + session.botCount + " 名 BOT" : "单人演练")
@@ -1535,14 +1569,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("click", (e) => {
-  const card = e.target.closest("[data-pool]");
-  if (card) {
-    const { pool, id } = card.dataset;
-    if (pool === "scenario") showDisasterEntry(id);
-    else if (pool === "collapse") showCollapseEntry();
-    else showPlaylists(id);
-    return;
-  }
   const action = e.target.closest("[data-action]")?.dataset.action;
   if (!action) return;
   switch (action) {
@@ -1572,6 +1598,18 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "playlists": showPlaylists(); break;
+    case "setup-solo": openSetup("solo"); break;
+    case "setup-room": openSetup("room"); break;
+    case "setup-pick": {
+      const id = e.target.closest("[data-id]").dataset.id || null;
+      setup.pick = setup.pick === id ? null : id;
+      setup.form = "standard";
+      renderSetup();
+      break;
+    }
+    case "setup-tab": setup.tab = Number(e.target.closest("[data-tab]").dataset.tab); renderSetup(); break;
+    case "setup-form": setup.form = e.target.closest("[data-form]").dataset.form; renderSetup(); break;
+    case "setup-start": startSetup(); break;
     case "bots-less":
     case "bots-more": {
       const delta = action === "bots-more" ? 1 : -1;
