@@ -1,5 +1,5 @@
 import * as T from "three";
-import { CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, TRAPS, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH, WALL_HALF, WALL_TOP } from "./course.js";
+import { CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, cellCenter, TRAPS, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH, WALL_HALF, WALL_TOP } from "./course.js";
 
 // The obstacle courses in Three.js: platforms and castle masonry with the project's PBR
 // materials, a moving sea, decorations, the race machines, and the castle's traps both
@@ -74,6 +74,24 @@ function iconPlate(symbol, tint) {
   });
 }
 
+// Corrugated steel for the containers: light and shade bands the material colour tints.
+const ribs = () => canvasTexture(256, 64, (g, w, h) => {
+  for (let x = 0; x < w; x++) {
+    const v = 0.72 + 0.28 * Math.cos(x / w * TAU * 10);
+    g.fillStyle = `rgb(${Math.round(255 * v)},${Math.round(255 * v)},${Math.round(255 * v)})`;
+    g.fillRect(x, 0, 1, h);
+  }
+  g.fillStyle = "rgba(60,40,30,.18)";
+  for (let i = 0; i < 40; i++) g.fillRect((i * 97) % w, (i * 53) % h, 3 + (i % 5), 2);
+});
+const fluted = () => canvasTexture(256, 64, (g, w, h) => {
+  for (let x = 0; x < w; x++) {
+    const v = 0.78 + 0.22 * Math.abs(Math.cos(x / w * Math.PI * 12));
+    g.fillStyle = `rgb(${Math.round(236 * v)},${Math.round(226 * v)},${Math.round(206 * v)})`;
+    g.fillRect(x, 0, 1, h);
+  }
+});
+
 // A box whose UVs tile by metres, so a texture keeps its scale on any size of block.
 function tiledBox(w, h, d, tile = 2.5) {
   const geo = new T.BoxGeometry(w, h, d);
@@ -88,6 +106,7 @@ function tiledBox(w, h, d, tile = 2.5) {
 
 export function createCourseView(scene, id) {
   const L = courseLayout(id), castle = id === CASTLE_ID, race = id === RACE_ID, wallMode = id === WALL_ID, lastMode = id === LAST_ID;
+  const colorMode = id === COLOR_ID, hexMode = id === HEX_ID, hillMode = id === HILL_ID, tagMode = id === TAG_ID;
   const root = new T.Group();
   root.name = "Course " + id;
   scene.add(root);
@@ -138,6 +157,13 @@ export function createCourseView(scene, id) {
     rubber: new T.MeshStandardMaterial({ color: 0x23262c, roughness: 0.9 }),
     ball: new T.MeshStandardMaterial({ map: own(stripes("#ff5c3a", "#fff4e0", 4)), roughness: 0.4 }),
     glove: new T.MeshStandardMaterial({ color: 0xc81d25, roughness: 0.35 }),
+    marble: pbr("/materials/granite", { color: 0xf1e6cf, roughness: 0.8 }),
+    sandstone: pbr("/materials/regions/cobble", { color: 0xe9c995 }),
+    ruinBrick: pbr("/materials/regions/brick", { color: 0xd9b98f }),
+    column: new T.MeshStandardMaterial({ map: own(fluted()), roughness: 0.7 }),
+    neonBase: new T.MeshStandardMaterial({ color: 0x15121f, metalness: 0.6, roughness: 0.4 }),
+    pierDeck: pbr("/materials/cargo/planks", { color: 0xb59a7c }),
+    crate: pbr("/materials/cargo/planks", { color: 0xc9925a }),
   };
   for (const k of ["redWhite", "hazard", "ball"]) {
     m[k].map.wrapS = m[k].map.wrapT = T.RepeatWrapping;
@@ -204,9 +230,17 @@ export function createCourseView(scene, id) {
     return b.tone === "stage" ? m.deckBlue : b.tone === "start" ? m.deckBlue : b.tone === "ramp" ? m.deckTeal : b.tone === "finish" ? m.finish : m.deck;
   };
   const sideFor = (b) => castle ? (b.kind === "pad" || b.kind === "pillar" ? m.granite : m.brick) : b.kind === "bridge" ? m.wood : m.concrete;
+  const ribTex = tagMode ? own(ribs()) : null;
+  const containerMats = tagMode ? [0xc8402f, 0x2f6fb8, 0x3c9a5a, 0xe08a2a].map((c) => new T.MeshStandardMaterial({ color: c, map: ribTex, metalness: 0.35, roughness: 0.6 })) : [];
+  if (ribTex) ribTex.wrapS = ribTex.wrapT = T.RepeatWrapping;
+  if (m.column.map) m.column.map.wrapS = m.column.map.wrapT = T.RepeatWrapping;
   for (const b of L.blocks) {
-    if (b.kind === "disc") continue;
+    if (b.kind === "disc" || (colorMode && b.tone === "neon")) continue;
     const w = b.x1 - b.x0, d = b.z1 - b.z0, h = b.top - BASE;
+    if (hillMode || tagMode) {
+      arenaBlock(b, w, d);
+      continue;
+    }
     const geo = keep(tiledBox(w, h, d, castle ? 2.2 : 3));
     const side = sideFor(b), top = topFor(b);
     const mesh = new T.Mesh(geo, [side, side, top, side, side, side]);
@@ -441,6 +475,273 @@ export function createCourseView(scene, id) {
     }
   }
 
+  // ---- The newer arenas' own blocks ----
+  function arenaBlock(b, w, d) {
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+    if (b.kind === "pillar") {
+      // A fluted column on a square plinth, its capital square like its footprint.
+      const foot = hillMode ? L.floorY : BASE;
+      box(root, m.marble, cx, foot + 0.25, cz, w, 0.5, d, 1.3);
+      cyl(root, m.column, cx, (foot + 0.5 + b.top - 0.4) / 2, cz, w * 0.42, w * 0.47, b.top - 0.4 - foot - 0.5, 20);
+      box(root, m.marble, cx, b.top - 0.2, cz, w + 0.15, 0.4, d + 0.15, 1.3);
+      return;
+    }
+    if (b.kind === "container") {
+      const mat = containerMats[b.tone ?? 0], high = b.top - L.floorY > 3;
+      const levels = high ? [[L.floorY, L.floorY + 2.6], [L.floorY + 2.6, b.top]] : [[L.floorY, b.top]];
+      levels.forEach(([y0, y1], k) => {
+        const mm = k ? containerMats[(b.tone + 2) % 4] : mat;
+        box(root, mm, cx, (y0 + y1) / 2, cz, w - 0.02, y1 - y0 - 0.04, d - 0.02, 2.5);
+        // Corner posts and the top rail in dark steel.
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
+          box(root, m.iron, cx + sx * (w / 2 - 0.08), (y0 + y1) / 2, cz + sz * (d / 2 - 0.08), 0.18, y1 - y0, 0.18);
+        box(root, m.iron, cx, y1 - 0.06, cz, w + 0.02, 0.12, d + 0.02);
+        // Door bars on the short ends.
+        const long = w > d;
+        for (const e of [-1, 1]) for (const u of [-0.45, 0.45]) {
+          const bx = long ? cx + e * (w / 2 + 0.02) : cx + u * w * 0.5, bz = long ? cz + u * d * 0.5 : cz + e * (d / 2 + 0.02);
+          box(root, m.steel, bx, (y0 + y1) / 2, bz, long ? 0.05 : 0.06, y1 - y0 - 0.4, long ? 0.06 : 0.05);
+        }
+      });
+      return;
+    }
+    if (b.kind === "crate") {
+      box(root, m.crate, cx, (L.floorY + b.top) / 2, cz, w, b.top - L.floorY, d, 1.6);
+      for (const y of [L.floorY + 0.12, b.top - 0.12]) box(root, m.wood, cx, y, cz, w + 0.04, 0.1, d + 0.04, 1.6);
+      return;
+    }
+    const top = hillMode ? (b.tone === "dais" ? m.marble : b.tone === "step" ? m.marble : b.kind === "ruin" ? m.ruinBrick : m.sandstone) : m.pierDeck;
+    const side = hillMode ? (b.kind === "ruin" ? m.ruinBrick : m.sandstone) : m.concrete;
+    const foot = b.kind === "floor" ? BASE : L.floorY;
+    const geo = keep(tiledBox(w, b.top - foot, d, hillMode ? 2.2 : 3));
+    const mesh = new T.Mesh(geo, [side, side, top, side, side, side]);
+    mesh.position.set(cx, (foot + b.top) / 2, cz);
+    mesh.castShadow = mesh.receiveShadow = true;
+    root.add(mesh);
+    if (b.tone === "dais") {
+      // Gold inlay round the dais: the circle's first home.
+      const ring = add(root, keep(new T.RingGeometry(2.3, 2.45, 48)), m.gold, cx, b.top + 0.012, cz);
+      ring.rotation.x = -Math.PI / 2;
+    }
+    if (tagMode && b.kind === "floor") {
+      // Yellow lane paint and the pier's edge kerb.
+      for (const [x, z, ww, dd] of [[0, -17, 34, 0.35], [0, 17, 34, 0.35], [-17, 0, 0.35, 34], [17, 0, 0.35, 34]])
+        box(root, m.hazard, x, b.top + 0.1, z, ww, 0.2, dd, 1.2);
+      for (const x of [-7.5, 7.5]) box(root, new T.MeshBasicMaterial({ color: 0xe8c547 }), x, b.top + 0.006, 0, 0.18, 0.01, 30);
+    }
+  }
+
+  // Colour rush: the LED floor and the board that calls the colour.
+  const colorTiles = [];
+  let screen = null;
+  if (colorMode) {
+    const H = GRID * CELL / 2;
+    const tileGeo = keep(tiledBox(CELL - 0.12, 0.6, CELL - 0.12, 2));
+    for (let i = 0; i < GRID * GRID; i++) {
+      const c = cellCenter(i);
+      const mat = painted(0xffffff);
+      mat.emissive = new T.Color(0x000000);
+      const mesh = add(root, tileGeo, mat, c.x, L.floorY - 0.3, c.z);
+      colorTiles.push({ mesh, mat, y: L.floorY - 0.3, cell: -1 });
+    }
+    // The frame under the floor, and a deep pit beneath it.
+    for (let k = 0; k <= GRID; k++) {
+      const u = -H + k * CELL;
+      box(root, m.neonBase, u, L.floorY - 0.45, 0, 0.12, 0.3, GRID * CELL + 0.12);
+      box(root, m.neonBase, 0, L.floorY - 0.45, u, GRID * CELL + 0.12, 0.3, 0.12);
+    }
+    const neon = [new T.MeshBasicMaterial({ color: 0xff3fa4 }), new T.MeshBasicMaterial({ color: 0x3ff2ff })];
+    for (const [x, z, w, d, k] of [[0, -H - 0.2, 2 * H + 0.5, 0.15, 0], [0, H + 0.2, 2 * H + 0.5, 0.15, 0], [-H - 0.2, 0, 0.15, 2 * H + 0.5, 1], [H + 0.2, 0, 0.15, 2 * H + 0.5, 1]])
+      box(root, neon[k], x, L.floorY - 0.05, z, w, 0.12, d);
+    for (const [x, z] of [[-H - 1.2, -H - 1.2], [H + 1.2, -H - 1.2], [-H - 1.2, H + 1.2], [H + 1.2, H + 1.2]]) {
+      cyl(deco, m.iron, x, L.floorY / 2 + 2.5, z, 0.18, 0.24, L.floorY + 5, 10);
+      const lamp = add(deco, keep(new T.SphereGeometry(0.4, 14, 10)), neon[(x > 0) === (z > 0) ? 0 : 1], x, L.floorY + 5.2, z);
+      lamp.castShadow = false;
+    }
+    // The board: a big screen on a truss behind the stage.
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 512;
+    const tex = own(new T.CanvasTexture(canvas));
+    tex.colorSpace = T.SRGBColorSpace;
+    const sy = L.floorY + 6.5, sz = -H - 4;
+    for (const dx of [-7, 7]) cyl(deco, m.steel, dx, sy / 2, sz, 0.28, 0.34, sy + 3, 10);
+    box(deco, m.iron, 0, sy, sz - 0.25, 14.6, 7.6, 0.4);
+    const face = add(deco, keep(new T.PlaneGeometry(14, 7)), new T.MeshBasicMaterial({ map: tex }), 0, sy, sz);
+    face.castShadow = false;
+    screen = { canvas, tex, key: "" };
+    for (let k = 0; k < 24; k++) {
+      const a = k * TAU / 24, r = H + 6.5;
+      const b = cyl(deco, k % 2 ? m.red : m.white, Math.cos(a) * r, 0.35, Math.sin(a) * r, 0.5, 0.6, 1.2, 14);
+      b.userData.bob = k * 0.7;
+    }
+  }
+  function drawScreen(board) {
+    const show = board?.safe != null && board.phase !== "rest" && board.phase !== "done";
+    const key = board ? board.phase + ":" + board.round + ":" + board.safe + ":" + Math.ceil(board.left * 10) : "none";
+    if (key === screen.key) return;
+    screen.key = key;
+    const g = screen.canvas.getContext("2d"), w = 1024, h = 512;
+    g.fillStyle = "#0d0b16";
+    g.fillRect(0, 0, w, h);
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    if (show) {
+      const col = COLORS[board.safe];
+      g.fillStyle = col.hex;
+      g.fillRect(40, 40, w - 80, 300);
+      g.fillStyle = board.safe === 2 ? "#1a1420" : "#ffffff";
+      g.font = "900 190px 'Noto Sans SC', 'PingFang SC', sans-serif";
+      g.fillText(col.name, w / 2, 196);
+      g.fillStyle = "#ffffff";
+      g.font = "900 120px 'Barlow Condensed', sans-serif";
+      g.fillText(board.phase === "drop" ? "DROP!" : board.left.toFixed(1), w / 2, 430);
+    } else {
+      g.fillStyle = "#ff3fa4";
+      g.font = "900 150px 'Barlow Condensed', sans-serif";
+      g.fillText("COLOR RUSH", w / 2, 190);
+      g.fillStyle = "#3ff2ff";
+      g.font = "800 90px 'Barlow Condensed', sans-serif";
+      g.fillText(board?.round ? "ROUND " + board.round : board?.phase === "done" ? "FINAL" : "GET READY", w / 2, 380);
+    }
+    screen.tex.needsUpdate = true;
+  }
+
+  // Ice layers: three stacked fields of hexagonal floes.
+  const hexLayers = [];
+  if (hexMode) {
+    const geo = keep(new T.CylinderGeometry(HEX_SIZE * 0.95, HEX_SIZE * 0.9, 0.5, 6));
+    geo.rotateY(Math.PI / 6);
+    const tints = [0xe9f7ff, 0x9fe3f0, 0x6fb4ea];
+    L.layers.forEach((top, layer) => {
+      const mat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0.05, emissive: new T.Color(0x0a2030), transparent: true, opacity: 0.92 });
+      const mesh = new T.InstancedMesh(geo, mat, L.cells.length);
+      mesh.castShadow = mesh.receiveShadow = true;
+      const base = new T.Color(tints[layer]);
+      const dummy = new T.Object3D();
+      L.cells.forEach((c) => {
+        dummy.position.set(c.x, top - 0.25, c.z);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(c.i, dummy.matrix);
+        const shade = 0.9 + 0.1 * Math.sin(c.q * 1.7 + c.r * 2.3);
+        mesh.setColorAt(c.i, base.clone().multiplyScalar(shade));
+      });
+      root.add(mesh);
+      hexLayers.push({ mesh, base, top, dummy, dirty: new Set() });
+    });
+    // Icebergs in the water below.
+    for (let i = 0; i < 14; i++) {
+      const a = i * TAU / 14 + rand(), r = 22 + rand() * 18, size = 2 + rand() * 4;
+      const berg = add(deco, keep(new T.DodecahedronGeometry(1, 0)), m.white, Math.cos(a) * r, size * 0.2, Math.sin(a) * r);
+      berg.scale.set(size, size * (0.6 + rand()), size);
+      berg.rotation.y = rand() * 3;
+    }
+    billboard(0, -18, "ICE LAYERS", { bg: "#0f3550", accent: "#9fe3f0" }, 14, L.layers[0] + 4);
+  }
+
+  // King of the hill: braziers, banners and the moving circle of light.
+  let zoneRing = null, zoneNext = null, zoneBeam = null, crown = null;
+  if (hillMode) {
+    const brazier = (x, z) => {
+      cyl(deco, m.iron, x, L.floorY + 0.7, z, 0.14, 0.22, 1.4, 8);
+      cyl(deco, m.gold, x, L.floorY + 1.5, z, 0.55, 0.3, 0.4, 12);
+      const fire = add(deco, keep(new T.ConeGeometry(0.38, 1, 10)), m.flame, x, L.floorY + 2.1, z);
+      fire.castShadow = false;
+      fire.userData.flicker = x * 3 + z;
+    };
+    for (const [x, z] of [[-12, -12], [12, -12], [-12, 12], [12, 12]]) brazier(x, z);
+    for (const [x, z] of [[-13.2, -7], [13.2, 7], [-13.2, 7], [13.2, -7]]) cloths.push(flag(x, z, x > 0 ? m.blueCloth : m.cloth, 6));
+    // Cliffs under the summit.
+    for (let i = 0; i < 18; i++) {
+      const a = i * TAU / 18, r = 15 + rand() * 4, size = 4 + rand() * 4;
+      const crag = add(deco, rock, m.granite, Math.cos(a) * r, L.floorY - size * 0.6, Math.sin(a) * r);
+      crag.scale.set(size, size * 1.2, size);
+      crag.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+    }
+    const ringMat = new T.MeshBasicMaterial({ color: 0xffd25a, transparent: true, opacity: 0.85, side: T.DoubleSide, depthWrite: false });
+    zoneRing = add(root, keep(new T.RingGeometry(2.55, 2.8, 64)), ringMat);
+    zoneRing.rotation.x = -Math.PI / 2;
+    zoneRing.castShadow = zoneRing.receiveShadow = false;
+    const fillMat = new T.MeshBasicMaterial({ color: 0xffd25a, transparent: true, opacity: 0.16, side: T.DoubleSide, depthWrite: false });
+    const fill = new T.Mesh(keep(new T.CircleGeometry(2.55, 48)), fillMat);
+    fill.position.z = 0.001;
+    zoneRing.add(fill);
+    zoneRing.userData.fill = fillMat;
+    zoneBeam = add(root, keep(new T.CylinderGeometry(2.8, 2.8, 7, 48, 1, true)), new T.MeshBasicMaterial({ color: 0xffe7a0, transparent: true, opacity: 0.12, side: T.DoubleSide, depthWrite: false }));
+    zoneBeam.castShadow = zoneBeam.receiveShadow = false;
+    const dashes = new T.Group();
+    for (let k = 0; k < 16; k++) {
+      const seg = new T.Mesh(keep(new T.RingGeometry(2.55, 2.8, 6, 1, k * TAU / 16, TAU / 32)), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, side: T.DoubleSide, depthWrite: false }));
+      dashes.add(seg);
+    }
+    dashes.rotation.x = -Math.PI / 2;
+    root.add(dashes);
+    zoneNext = dashes;
+    crown = new T.Group();
+    cyl(crown, m.gold, 0, 0, 0, 0.42, 0.42, 0.3, 18);
+    for (let k = 0; k < 6; k++) {
+      const a = k * TAU / 6;
+      add(crown, keep(new T.ConeGeometry(0.1, 0.38, 6)), m.gold, Math.cos(a) * 0.38, 0.32, Math.sin(a) * 0.38);
+    }
+    root.add(crown);
+    billboard(0, -19, "KING OF THE HILL", { bg: "#3a2410", accent: "#ffd25a", fg: "#ffe7a0" }, 16, L.floorY + 7);
+  }
+
+  // Shark tag: a crane, bollards and lamps on the pier; fins over the sharks.
+  const finPool = new Map();
+  let finGeo = null, finMat = null, sharkRingMat = null;
+  if (tagMode) {
+    for (let x = -16; x <= 16; x += 4) for (const z of [-17.6, 17.6]) {
+      cyl(deco, m.iron, x, L.floorY + 0.3, z, 0.22, 0.28, 0.6, 10);
+      cyl(deco, m.wood, x, L.floorY / 2 - 1, z + Math.sign(z) * 0.6, 0.35, 0.35, L.floorY + 3, 10);
+    }
+    for (const [x, z] of [[-16, -16], [16, -16], [-16, 16], [16, 16]]) {
+      cyl(deco, m.steel, x, L.floorY + 3, z, 0.14, 0.18, 6, 8);
+      const lamp = add(deco, keep(new T.SphereGeometry(0.3, 12, 8)), m.flame, x, L.floorY + 6.1, z);
+      lamp.castShadow = false;
+    }
+    // A gantry crane straddling the back row.
+    for (const x of [-15, 15]) for (const z of [-15.5, -12.5]) box(deco, m.orange, x, L.floorY + 5, z, 0.6, 10, 0.6);
+    box(deco, m.orange, 0, L.floorY + 10.2, -14, 31, 0.9, 3.6);
+    box(deco, m.iron, -3, L.floorY + 9.2, -14, 2.4, 1.2, 2.4);
+    cyl(deco, m.steel, -3, L.floorY + 7.5, -14, 0.05, 0.05, 3, 6);
+    billboard(0, -22, "SHARK TAG", { bg: "#0d2c44", accent: "#ff5a4a" }, 14, L.floorY + 11);
+    const fin = new T.Shape();
+    fin.moveTo(-0.45, 0);
+    fin.quadraticCurveTo(0, 0.25, 0.25, 0.95);
+    fin.quadraticCurveTo(0.3, 0.4, 0.45, 0);
+    finGeo = keep(new T.ExtrudeGeometry(fin, { depth: 0.08, bevelEnabled: false }));
+    finGeo.translate(0, 0, -0.04);
+    finMat = new T.MeshStandardMaterial({ color: 0x5a6b78, roughness: 0.5, emissive: new T.Color(0x220000) });
+    sharkRingMat = new T.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.75, side: T.DoubleSide, depthWrite: false });
+  }
+  function syncFins(state, clock) {
+    const sharks = state.course?.sharks ?? {}, seen = new Set();
+    const penned = (state.course?.release ?? 0) > (state.course?.t ?? 0);
+    for (const p of state.players) {
+      if (sharks[p.id] == null || p.space !== "field" || p.spectating) continue;
+      seen.add(p.id);
+      let g = finPool.get(p.id);
+      if (!g) {
+        g = new T.Group();
+        const f = new T.Mesh(finGeo, finMat);
+        f.position.y = 2.25;
+        g.add(f);
+        const ring = new T.Mesh(keep(new T.RingGeometry(0.75, 0.95, 32)), sharkRingMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.04;
+        g.add(ring);
+        root.add(g);
+        finPool.set(p.id, g);
+      }
+      g.position.set(p.x, p.y, p.z);
+      g.rotation.y = (p.yaw ?? 0) + Math.PI / 2;
+      g.children[0].position.y = 2.25 + Math.sin(clock * 4 + p.x) * 0.06;
+      g.children[1].scale.setScalar(penned ? 1 : 1 + 0.12 * Math.sin(clock * 8));
+    }
+    for (const [pid, g] of finPool) if (!seen.has(pid)) { root.remove(g); finPool.delete(pid); }
+  }
+
   // ---- Bodies (machines and live traps) ----
   function buildBody(b) {
     const g = new T.Group();
@@ -664,6 +965,90 @@ export function createCourseView(scene, id) {
         }
       }
     }
+    if (colorTiles.length) {
+      const board = frame?.board;
+      drawScreen(board);
+      for (let i = 0; i < colorTiles.length; i++) {
+        const tile = colorTiles[i], k = board ? Number(board.cells[i]) : i % COLORS.length;
+        if (tile.cell !== k) { tile.cell = k; tile.mat.color.set(COLORS[k].hex); tile.mat.emissive.set(COLORS[k].hex); }
+        const safe = board?.safe != null && k === board.safe;
+        const down = board?.phase === "drop" && board.safe != null && !safe;
+        const target = down ? L.floorY - 9 : L.floorY - 0.3;
+        tile.y += (target - tile.y) * (down ? 0.08 : 0.15);
+        tile.mesh.position.y = tile.y;
+        tile.mesh.visible = tile.y > L.floorY - 8.5;
+        const live = board?.phase === "show" && board.safe != null;
+        tile.mat.emissiveIntensity = live ? (safe ? 0.45 + 0.25 * Math.sin(clock * 10) : 0.04) : 0.18;
+      }
+    }
+    if (hexLayers.length) {
+      const cracked = new Map((frame?.tiles ?? []).map((tile) => [tile.key, tile]));
+      const hot = new T.Color(0xff8a6a);
+      hexLayers.forEach((layer, k) => {
+        const { mesh, dummy, top, base, dirty } = layer;
+        let touched = false;
+        for (const key of dirty) if (!cracked.has(key)) {
+          // A new round: the floe is whole again.
+          const i = Number(key.split(":")[1]), c = L.cells[i];
+          dummy.position.set(c.x, top - 0.25, c.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+          mesh.setColorAt(i, base);
+          dirty.delete(key);
+          touched = true;
+        }
+        for (const st of frame?.tiles ?? []) {
+          if (st.layer !== k) continue;
+          const c = L.cells[st.i];
+          dirty.add(st.key);
+          touched = true;
+          if (st.fall == null) {
+            const shake = 0.05 * st.crack;
+            dummy.position.set(c.x + Math.sin(clock * 53 + st.i) * shake, top - 0.25 - 0.08 * st.crack, c.z + Math.cos(clock * 47 + st.i) * shake);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.setScalar(1);
+            mesh.setColorAt(st.i, base.clone().lerp(hot, 0.35 + 0.5 * st.crack));
+          } else {
+            const drop = 4.9 * st.fall * st.fall;
+            dummy.position.set(c.x, top - 0.25 - drop, c.z);
+            dummy.rotation.set(st.fall * 2.1, 0, st.fall * 1.3);
+            dummy.scale.setScalar(Math.max(0.001, 1 - st.fall * 1.6));
+          }
+          dummy.updateMatrix();
+          mesh.setMatrixAt(st.i, dummy.matrix);
+        }
+        if (touched) {
+          mesh.instanceMatrix.needsUpdate = true;
+          if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        }
+      });
+    }
+    if (zoneRing) {
+      const z = frame?.zone;
+      zoneRing.visible = zoneBeam.visible = crown.visible = Boolean(z);
+      if (z) {
+        zoneRing.position.set(z.x, z.y + 0.03, z.z);
+        zoneBeam.position.set(z.x, z.y + 3.5, z.z);
+        crown.position.set(z.x, z.y + 3.4 + Math.sin(clock * 2) * 0.15, z.z);
+        crown.rotation.y = clock * 0.9;
+        const held = state.course?.hold, contested = held === "contested";
+        const tint = contested ? 0xff7a4a : held ? 0x8cffc8 : 0xffd25a;
+        zoneRing.material.color.set(tint);
+        zoneRing.userData.fill.color.set(tint);
+        zoneRing.userData.fill.opacity = 0.14 + 0.06 * Math.sin(clock * 5);
+        zoneBeam.material.color.set(tint);
+        const ending = z.next ? 0.5 + 0.5 * Math.sin(clock * 14) : 1;
+        zoneRing.material.opacity = 0.85 * ending;
+      }
+      zoneNext.visible = Boolean(z?.next);
+      if (z?.next) {
+        zoneNext.position.set(z.next.x, z.next.y + 0.04, z.next.z);
+        zoneNext.rotation.z = clock * 0.8;
+      }
+    }
+    if (finGeo) syncFins(state, clock);
     // Live bodies by key.
     const seen = new Set();
     for (const b of frame?.bodies ?? []) {

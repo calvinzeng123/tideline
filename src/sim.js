@@ -5,7 +5,7 @@ import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flight
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
 import {
   DISASTERS,
   G,
@@ -728,7 +728,7 @@ function movePlayer(
     }
   }
   const gripAnchor = p.holdPanel!=null && game.cabin ? cabinHandlePoint(p.holdPanel) : null;
-  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game);
+  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game) * (game.course?.sharks?.[p.id] != null ? SHARK_SPEED : 1);
   // The gait the player asks for. Views pace footsteps by it, so a push alone never walks.
   p.intent = gripAnchor ? 0 : Math.round(Math.hypot(x, z) * speed * 100) / 100;
   const traction = wet > 0.4 ? 2.4 : p.grounded ? 9 : (x || z) ? 5.8 : 0.9,
@@ -939,7 +939,7 @@ export function predictStep(game, p, input, dt = STEP, machinery = null) {
   const length = Math.max(1, Math.hypot(x, z));
   x /= length;
   z /= length;
-  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game);
+  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game) * (game.course?.sharks?.[p.id] != null ? SHARK_SPEED : 1);
   p.intent = Math.round(Math.hypot(x, z) * speed * 100) / 100;
   const traction = wet > 0.4 ? 2.4 : p.grounded ? 9 : (x || z) ? 5.8 : 0.9,
     grip = 1 - Math.exp(-traction * dt);
@@ -1223,8 +1223,11 @@ export function stepGame(game, inputs, dt = STEP) {
       // The warden stays on the tower; runners lose a life instead of the round.
       if (game.course.warden === p.id) { p.vx = p.vy = p.vz = 0; continue; }
       const input = inputs.get(p.id);
-      if (game.course.id === LAST_ID && input?.use) { input.use = false; courseShove(game, p, input); }
-      courseAfterMove(game, p, movePlayer(game, p, inputs.get(p.id), dt, false, null, false, machinery));
+      if (shoves(game.course.id) && input?.use) { input.use = false; courseShove(game, p, input); }
+      // A shark waits in its pen for the first seconds.
+      const turned = game.course.sharks?.[p.id];
+      const penned = turned != null && (game.course.t < (game.course.release ?? 0) || (game.course.t - turned < SHARK_TURN && !game.course.first?.includes(p.id)));
+      courseAfterMove(game, p, movePlayer(game, p, penned ? null : input, dt, false, null, false, machinery));
       continue;
     }
     const cause = movePlayer(
@@ -1352,8 +1355,11 @@ function arriveCourse(game, id) {
   resetItems(game);
   const c = game.course, L = courseLayout(id);
   for (const p of game.players)
-    c.runners[p.id] = { cp: 0, lives: id === CASTLE_ID ? 3 : isArena(id) ? 1 : 0, finishedAt: null, falls: 0, out: false, best: p.z, outAt: null };
+    c.runners[p.id] = { cp: 0, lives: id === CASTLE_ID ? 3 : arenaKind(id) === "survive" ? 1 : 0, finishedAt: null, falls: 0, out: false, best: p.z, outAt: null,
+      ...(id === HILL_ID ? { score: 0 } : {}), ...(id === TAG_ID ? { caughtAt: null } : {}) };
   if (isArena(id)) c.plan = planArena(id, game.seed, COURSE_INFO[id].warning);
+  if (id === HEX_ID) c.cracked = {};
+  if (id === TAG_ID) { c.sharks = {}; c.release = null; }
   // The castle needs a warden: the last round's winner, else the next in line.
   if (id === CASTLE_ID && game.players.length >= 2) {
     const order = game.players.map((p) => p.id);
@@ -1419,6 +1425,14 @@ function courseTick(game, dt) {
       courseEvent(game, "wave", null, w.n);
     }
   }
+  if (c.id === HILL_ID && game.phase === "impact") {
+    // The circle pays one point a second, shared among everyone in it.
+    const zone = hillZone(courseLayout(HILL_ID), c.plan, c.t);
+    const inside = game.players.filter((p) => c.runners[p.id] && p.space === "field" && p.alive && inZone(zone, p));
+    c.hold = inside.length === 1 ? inside[0].id : inside.length ? "contested" : null;
+    for (const p of inside) c.runners[p.id].score += dt / inside.length;
+  }
+  if (c.id === TAG_ID && game.phase === "impact") tagTick(game);
   if (c.id !== CASTLE_ID) return;
   const regen = game.phase === "impact" ? 7 : game.phase === "warning" ? 5 : 0;
   c.energy = Math.min(ENERGY_MAX, c.energy + regen * dt);
@@ -1438,6 +1452,11 @@ function courseAfterMove(game, p, cause) {
   delete p.fault;
   if (!rec || rec.out) return;
   if (c.id === WALL_ID && wallPush(c, L, c.t, p)) p.wallAt = game.elapsed;
+  if (c.id === HEX_ID && game.phase === "impact" && p.grounded) {
+    // A floe cracks under the first foot to touch it.
+    const key = hexKey(L, p.x, p.z, p.y);
+    if (key && c.cracked[key] == null) c.cracked[key] = Math.round(c.t * 1000) / 1000;
+  }
   if (p.y < L.killY || (fault && !(p.grace > 0)) || cause || p.hp <= 0)
     return loseCourseLife(game, p, rec, p.y < L.killY ? "splash" : fault || "hit");
   if (p.z < rec.best) rec.best = p.z;
@@ -1451,6 +1470,35 @@ function courseAfterMove(game, p, cause) {
     c.firstFinish ??= rec.finishedAt;
     rec.place = Object.values(c.runners).filter((r) => r.finishedAt != null).length;
     courseEvent(game, "finish", p, rec.place);
+  }
+}
+// Shark tag: the first shark is picked as the run starts and waits three seconds; then a touch turns a runner.
+export const SHARK_RELEASE = 3, SHARK_REACH = 0.95, SHARK_SPEED = 1.06, SHARK_TURN = 2.5;
+function tagTick(game) {
+  const c = game.course, L = courseLayout(TAG_ID);
+  const field = game.players.filter((p) => c.runners[p.id] && p.space === "field");
+  if (c.release == null) {
+    c.release = c.t + SHARK_RELEASE;
+    if (field.length < 2) return;
+    const shark = field[Math.floor((c.plan.pick ?? 0) * field.length) % field.length];
+    c.sharks[shark.id] = c.t;
+    c.runners[shark.id].caughtAt = Math.round(game.elapsed * 100) / 100;
+    c.first = [shark.id];
+    Object.assign(shark, { x: L.sharkSpawn.x, z: L.sharkSpawn.z, y: L.floorY, vx: 0, vy: 0, vz: 0, driftX: 0, driftZ: 0 });
+    courseEvent(game, "shark", shark, null);
+    return;
+  }
+  if (c.t < c.release) return;
+  for (const shark of field) {
+    // A new shark spends a moment turning before it hunts.
+    if (c.sharks[shark.id] == null || shark.grace > 0 || (c.t - c.sharks[shark.id] < SHARK_TURN && !c.first.includes(shark.id))) continue;
+    for (const q of field) {
+      const r = c.runners[q.id];
+      if (c.sharks[q.id] != null || q.grace > 0 || Math.abs(q.y - shark.y) > 1.3 || Math.hypot(q.x - shark.x, q.z - shark.z) > SHARK_REACH) continue;
+      c.sharks[q.id] = c.t;
+      r.caughtAt = Math.round(game.elapsed * 100) / 100;
+      courseEvent(game, "caught", q, shark.name);
+    }
   }
 }
 // Last stand: Q shoves whoever stands in front, within reach, once a second.
@@ -1489,7 +1537,7 @@ function courseShove(game, p, input = null) {
 function loseCourseLife(game, p, rec, why) {
   const c = game.course, L = courseLayout(c.id);
   rec.falls++;
-  const limited = c.id !== RACE_ID;
+  const limited = c.id === CASTLE_ID || arenaKind(c.id) === "survive";
   if (limited) rec.lives--;
   courseEvent(game, rec.lives <= 0 && limited ? "out" : why === "splash" ? "splash" : "hit", p, why);
   if (limited && rec.lives <= 0) {
@@ -1503,7 +1551,7 @@ function loseCourseLife(game, p, rec, why) {
     return;
   }
   respawn(p, game.map);
-  const spot = rec.cp ? L.checkpoints[rec.cp - 1] : null;
+  const spot = rec.cp ? L.checkpoints[rec.cp - 1] : c.sharks?.[p.id] != null ? L.sharkSpawn : null;
   if (spot) {
     p.x = spot.x + ((p.slot % 3) - 1) * 1.1;
     p.z = spot.z - 1.6 - Math.floor(p.slot / 3) * 0.5;
@@ -1515,6 +1563,8 @@ function courseDecided(game) {
   const c = game.course;
   const recs = game.players.filter((p) => c.runners[p.id]).map((p) => c.runners[p.id]);
   if (!recs.length) return true;
+  if (arenaKind(c.id) === "score") return false;
+  if (arenaKind(c.id) === "tag") return recs.length > 1 && c.release != null && recs.every((r) => r.caughtAt != null);
   if (isArena(c.id)) {
     const standing = recs.filter((r) => !r.out).length;
     if (!standing || (recs.length > 1 && standing <= 1)) return true;
@@ -1527,16 +1577,20 @@ function courseDecided(game) {
 // Ranking: finishers by time, then the furthest along.
 export function courseRanking(game) {
   const c = game.course, L = courseLayout(c.id);
-  const arena = isArena(c.id);
+  const arena = isArena(c.id), kind = arenaKind(c.id);
   return game.players.filter((p) => c.runners[p.id]).map((p) => ({ p, r: c.runners[p.id] }))
-    .sort((a, b) => arena
+    .sort((a, b) => kind === "score" ? b.r.score - a.r.score
+      : kind === "tag" ? Number(a.r.caughtAt != null) - Number(b.r.caughtAt != null) || (b.r.caughtAt ?? 0) - (a.r.caughtAt ?? 0)
+      : arena
       ? Number(a.r.out) - Number(b.r.out) || (b.r.outAt ?? Infinity) - (a.r.outAt ?? Infinity) || b.r.cp - a.r.cp
       : (a.r.finishedAt ?? Infinity) - (b.r.finishedAt ?? Infinity) ||
       Number(a.r.out) - Number(b.r.out) || b.r.cp - a.r.cp || a.r.best - b.r.best)
     .map(({ p, r }, i) => ({
       id: p.id, name: p.name, place: i + 1, time: r.finishedAt, cp: r.cp, falls: r.falls,
       lives: c.id === CASTLE_ID ? Math.max(0, r.lives) : null, out: r.out,
-      progress: arena ? (c.id === WALL_ID ? r.cp : Math.round((r.outAt ?? game.elapsed) * 10) / 10) : Math.round(Math.max(0, L.spawn.z - r.best)),
+      progress: kind === "score" ? Math.floor(r.score) : kind === "tag" ? (r.caughtAt == null ? null : Math.round(Math.max(0, r.caughtAt - (c.release ?? 0)) * 10) / 10)
+        : arena ? (c.id === WALL_ID ? r.cp : Math.round((r.outAt ?? game.elapsed) * 10) / 10) : Math.round(Math.max(0, L.spawn.z - r.best)),
+      shark: kind === "tag" ? (c.first ?? []).includes(p.id) : undefined,
     }));
 }
 function completeCourse(game) {
@@ -1544,7 +1598,16 @@ function completeCourse(game) {
   const ranking = courseRanking(game);
   const warden = c.warden && game.players.find((p) => p.id === c.warden);
   let winners, verdict;
-  if (isArena(c.id)) {
+  if (arenaKind(c.id) === "score") {
+    const top = ranking[0]?.progress ?? 0;
+    winners = top > 0 ? ranking.filter((r) => r.progress === top) : [];
+    verdict = "score";
+  } else if (arenaKind(c.id) === "tag") {
+    // The ones never caught; if everyone was, the first sharks.
+    winners = ranking.filter((r) => r.progress == null && !r.shark);
+    verdict = winners.length ? "escaped" : "sharks";
+    if (!winners.length) winners = ranking.filter((r) => r.shark);
+  } else if (isArena(c.id)) {
     // Everyone still standing wins; if nobody is, the one who lasted longest.
     winners = ranking.filter((r) => !r.out);
     if (!winners.length) winners = ranking.slice(0, 1);

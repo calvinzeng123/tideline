@@ -10,10 +10,18 @@ export const RACE_ID = "course-race";
 export const CASTLE_ID = "course-castle";
 export const WALL_ID = "course-wall";
 export const LAST_ID = "course-last";
-export const COURSE_IDS = Object.freeze([RACE_ID, CASTLE_ID, WALL_ID, LAST_ID]);
+export const COLOR_ID = "course-color";
+export const HEX_ID = "course-hex";
+export const HILL_ID = "course-hill";
+export const TAG_ID = "course-tag";
+export const COURSE_IDS = Object.freeze([RACE_ID, CASTLE_ID, WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID]);
 export const isCourse = (id) => COURSE_IDS.includes(id);
 // Arenas are survival rounds on one stage: no finish line, the last ones standing win.
-export const isArena = (id) => id === WALL_ID || id === LAST_ID;
+export const isArena = (id) => [WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID].includes(id);
+// How an arena is won: the last ones standing, the most points, or never being caught.
+export const arenaKind = (id) => id === HILL_ID ? "score" : id === TAG_ID ? "tag" : isArena(id) ? "survive" : null;
+// Modes where Q shoves the player in front.
+export const shoves = (id) => id === LAST_ID || id === HILL_ID;
 
 export const COURSE_INFO = Object.freeze({
   [RACE_ID]: Object.freeze({
@@ -43,6 +51,34 @@ export const COURSE_INFO = Object.freeze({
     line: "海上的圆形站台从外圈开始一块块塌落，中央的扫杆越转越快。按 Q 把身边的人推下去，最后留在台上的人赢。",
     tip: "闪红的地块两秒后塌落，赶紧离开。扫杆转过来时跳过去。Q（手机上点「推」）把面前的人推开，推完要等一秒。掉进海里就出局。",
     warning: 5, impact: 95,
+  }),
+  [COLOR_ID]: Object.freeze({
+    id: COLOR_ID, title: "颜色站位", english: "COLOR RUSH", icon: "grid", art: "course-color",
+    action: "看清颜色，站对地块",
+    line: "霓虹舞台铺满彩色地块，大屏喊出一种颜色，倒数结束后其它颜色的地块全部落下。一轮比一轮快，安全的地块越来越少。",
+    tip: "看大屏和屏幕上方的提示，倒数结束前站到那种颜色的地块上，别站在两块之间。掉下去就出局，坚持到最后的人获胜。",
+    warning: 5, impact: 120,
+  }),
+  [HEX_ID]: Object.freeze({
+    id: HEX_ID, title: "碎冰层层", english: "ICE LAYERS", icon: "hex", art: "course-hex",
+    action: "冰块一踩就碎，别停下",
+    line: "三层六边形浮冰叠在海上，每块冰被踩过不到一秒就碎裂落下。掉到下一层还能接着跑，掉进海里就出局。",
+    tip: "一直移动，往没人踩过的冰上走；要碎的冰会先发白抖动。可以故意跳到下一层甩开别人。最后一个还站在冰上的人获胜。",
+    warning: 5, impact: 120,
+  }),
+  [HILL_ID]: Object.freeze({
+    id: HILL_ID, title: "抢占山头", english: "KING OF THE HILL", icon: "crown", art: "course-hill",
+    action: "站进光圈得分，把别人推出去",
+    line: "古庙山顶上有一个发光的圈，一个人独占时每秒得一分；几个人挤在圈里就平分这一分。光圈每 15 秒换个位置。",
+    tip: "Q（手机上点「推」）把人推出光圈。光圈要移动前，新位置会先亮起虚线圈。掉下山会在山顶重生。时间到时分数最高的人获胜。",
+    warning: 5, impact: 90,
+  }),
+  [TAG_ID]: Object.freeze({
+    id: TAG_ID, title: "鲨鱼来了", english: "SHARK TAG", icon: "fin", art: "course-tag",
+    action: "躲开鲨鱼，被碰到就变成鲨鱼",
+    line: "集装箱码头里藏着一条鲨鱼：被它碰到的人也会变成鲨鱼。坚持到时间结束还没被抓的人获胜。",
+    tip: "鲨鱼脚下有红圈、跑得比你快一点，开局 3 秒后才出发。绕着集装箱跑，跳上木箱和箱顶甩开它。掉进海里会在码头重生。",
+    warning: 5, impact: 90,
   }),
 });
 
@@ -154,7 +190,98 @@ function lastLayout() {
   };
 }
 
-const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout(), [WALL_ID]: wallLayout(), [LAST_ID]: lastLayout() };
+// ---- Color rush: an 8 x 8 floor of coloured tiles ----
+export const COLORS = Object.freeze([
+  { name: "红色", hex: "#ff4d5a" }, { name: "橙色", hex: "#ff9f1c" }, { name: "黄色", hex: "#ffe14d" },
+  { name: "绿色", hex: "#3ddc84" }, { name: "蓝色", hex: "#3a86ff" }, { name: "紫色", hex: "#b15cff" },
+]);
+export const GRID = 8, CELL = 2;
+function colorLayout() {
+  const T = 3, H = GRID * CELL / 2;
+  return {
+    id: COLOR_ID, name: "霓虹舞台", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 0 }, lookAt: { x: 0, z: -14 }, checkpoints: [], path: [], machines: [], tower: null,
+    blocks: [span("floor", -H, H, -H, H, T, { tone: "neon" })],
+    hints: [[Infinity, "看大屏的颜色，倒数结束前站好"]],
+  };
+}
+export function colorCell(x, z) {
+  const H = GRID * CELL / 2, cx = Math.floor((x + H) / CELL), cz = Math.floor((z + H) / CELL);
+  return cx < 0 || cz < 0 || cx >= GRID || cz >= GRID ? -1 : cz * GRID + cx;
+}
+export const cellCenter = (i) => ({ x: -GRID * CELL / 2 + (i % GRID + 0.5) * CELL, z: -GRID * CELL / 2 + (Math.floor(i / GRID) + 0.5) * CELL });
+// ---- Ice layers: three stacked layers of hexagonal floes ----
+export const HEX_SIZE = 1.15, HEX_RINGS = 6, HEX_TOPS = Object.freeze([12, 8, 4]), CRACK = 0.9;
+function hexLayout() {
+  const cells = [], index = new Map();
+  for (let q = -HEX_RINGS; q <= HEX_RINGS; q++)
+    for (let r = -HEX_RINGS; r <= HEX_RINGS; r++) {
+      if (Math.abs(q + r) > HEX_RINGS) continue;
+      index.set(q + "," + r, cells.length);
+      cells.push({ i: cells.length, q, r, x: HEX_SIZE * 1.5 * q, z: HEX_SIZE * Math.sqrt(3) * (r + q / 2) });
+    }
+  const R = HEX_SIZE * (1.5 * HEX_RINGS + 1);
+  return {
+    id: HEX_ID, name: "层层浮冰", floorY: HEX_TOPS[0], killY: 1, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 0 }, lookAt: { x: 0, z: -14 }, checkpoints: [], path: [], machines: [], tower: null,
+    cells, index, layers: HEX_TOPS,
+    blocks: HEX_TOPS.map((top, layer) => span("disc", -R, R, -R, R, top, { r: R, cx: 0, cz: 0, bottom: top - 0.5, layer, tone: "ice" })),
+    hints: [[Infinity, "一直移动，冰块被踩过半秒就会碎"]],
+  };
+}
+export function hexCell(L, x, z) {
+  const fq = x / (1.5 * HEX_SIZE), fr = z / (Math.sqrt(3) * HEX_SIZE) - fq / 2, fs = -fq - fr;
+  let q = Math.round(fq), r = Math.round(fr);
+  const s = Math.round(fs), dq = Math.abs(q - fq), dr = Math.abs(r - fr), ds = Math.abs(s - fs);
+  if (dq > dr && dq > ds) q = -r - s;
+  else if (dr > ds) r = -q - s;
+  return L.index.get(q + "," + r) ?? -1;
+}
+// ---- King of the hill: a temple summit with a moving circle ----
+export const HILL_SPOTS = Object.freeze([[0, 0], [-7.5, -7.5], [7.5, -7.5], [-7.5, 7.5], [7.5, 7.5], [0, -9.5], [-9.5, 0], [9.5, 0]]);
+export const ZONE_R = 2.8, ZONE_EVERY = 15, ZONE_NOTICE = 3.5;
+function hillLayout() {
+  const T = 4, P = T + 4.6;
+  const pillar = (x, z) => rect("pillar", x, z, 1.3, 1.3, P);
+  return {
+    id: HILL_ID, name: "古庙山顶", floorY: T, killY: 1, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 10 }, lookAt: { x: 0, z: -12 }, checkpoints: [], path: [], machines: [], tower: null,
+    blocks: [
+      span("floor", -13, 13, -13, 13, T, { tone: "court" }),
+      rect("pad", 0, 0, 8, 8, T + 0.45, { tone: "step" }), rect("pad", 0, 0, 5.6, 5.6, T + 0.9, { tone: "dais" }),
+      ...[[-4, -11], [4, -11], [-4, 11], [4, 11], [-11, -4], [-11, 4], [11, -4], [11, 4]].map(([x, z]) => pillar(x, z)),
+      ...[[-5.5, -5.5], [5.5, -5.5], [-5.5, 5.5], [5.5, 5.5]].map(([x, z]) => pillar(x, z)),
+      rect("ruin", -7.5, -2.5, 3, 0.8, T + 1), rect("ruin", 7.5, 2.5, 3, 0.8, T + 1),
+      rect("ruin", 2.5, -7.5, 0.8, 3, T + 1), rect("ruin", -2.5, 7.5, 0.8, 3, T + 1),
+    ],
+    hints: [[Infinity, "独占光圈得分，按 Q 把人推出去"]],
+  };
+}
+// ---- Shark tag: a container yard on a pier ----
+function tagLayout() {
+  const T = 3, C = T + 2.6, C2 = T + 5.2;
+  const box = (x, z, w, d, top = C, tone = 0) => rect("container", x, z, w, d, top, { tone });
+  const crate = (x, z, top = T + 1) => rect("crate", x, z, 1.6, 1.6, top);
+  return {
+    id: TAG_ID, name: "集装箱码头", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 2 }, lookAt: { x: 0, z: -14 }, checkpoints: [], path: [], machines: [], tower: null,
+    sharkSpawn: { x: 0, z: -14 },
+    blocks: [
+      span("floor", -17, 17, -17, 17, T, { tone: "pier" }),
+      box(-10, -10, 7, 2.4, C, 0), box(10, -10, 7, 2.4, C, 1), box(-10, 10, 7, 2.4, C, 2), box(10, 10, 7, 2.4, C, 3),
+      box(-4.5, -4, 2.4, 6, C, 1), box(4.5, 4, 2.4, 6, C, 0),
+      box(-12.5, 1.5, 2.4, 6, C, 3), box(12.5, -1.5, 2.4, 6, C, 2),
+      box(5.5, -6.5, 2.4, 5, C2, 2), box(-5.5, 6.5, 2.4, 5, C2, 3),
+      box(0, -11.5, 6, 2.4, C, 0), box(0, 11.5, 6, 2.4, C, 1),
+      crate(-1.8, 0), crate(1.8, 0, T + 2), crate(-8, -6.2), crate(8, 6.2), crate(-8, 6.4, T + 2), crate(8, -6.4, T + 2),
+      crate(-14, -5), crate(14, 5), crate(3.3, -4.6, T + 2), crate(-3.3, 4.6, T + 2),
+    ],
+    hints: [[Infinity, "躲开鲨鱼，利用集装箱绕圈"]],
+  };
+}
+
+const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout(), [WALL_ID]: wallLayout(), [LAST_ID]: lastLayout(),
+  [COLOR_ID]: colorLayout(), [HEX_ID]: hexLayout(), [HILL_ID]: hillLayout(), [TAG_ID]: tagLayout() };
 export const courseLayout = (id) => layouts[id] || null;
 
 const inside = (b, x, z) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 &&
@@ -360,6 +487,12 @@ export function courseFrame(id, course, t) {
   if (!L) return f;
   if (id === WALL_ID) wallFrame(f, course, L, f.time);
   if (id === LAST_ID) lastFrame(f, course, L, f.time);
+  if (id === COLOR_ID) f.board = colorBoard(course?.plan, f.time);
+  if (id === HILL_ID) f.zone = hillZone(L, course?.plan, f.time);
+  if (id === HEX_ID) for (const [key, at] of Object.entries(course?.cracked ?? {})) {
+    const [layer, i] = key.split(":").map(Number), age = f.time - at;
+    f.tiles.push({ key, layer, i, crack: Math.min(1, age / CRACK), fall: age >= CRACK ? age - CRACK : null });
+  }
   for (const m of L.machines) MACHINES[m.type](f, m, f.time);
   for (const trap of course?.traps ?? []) {
     const live = trapLive(trap, f.time);
@@ -407,6 +540,35 @@ export function planArena(id, seed, start) {
     }
     return { drops, sweepFrom: start + 18, sweepFast: start + 58 };
   }
+  if (id === COLOR_ID) {
+    const rounds = [];
+    let at = start + 1.5;
+    for (let k = 0; k < 20; k++) {
+      const show = Math.max(1.9, 4.6 - 0.17 * k), drop = 2.4, rest = 1.3;
+      const used = Math.min(COLORS.length, 3 + Math.floor(k / 3)), safe = Math.floor(rand() * used);
+      const cells = Array.from({ length: GRID * GRID }, () => Math.floor(rand() * used));
+      const want = Math.max(3, Math.round(12 - k * 0.5));
+      const order = cells.map((_, i) => i).sort(() => rand() - 0.5);
+      let count = cells.filter((c) => c === safe).length;
+      for (const i of order) {
+        if (count < want && cells[i] !== safe) { cells[i] = safe; count++; }
+        else if (count > want + 3 && cells[i] === safe) { cells[i] = (safe + 1 + Math.floor(rand() * (used - 1))) % used; count--; }
+      }
+      rounds.push({ k: k + 1, at: Math.round(at * 100) / 100, show: Math.round(show * 100) / 100, drop, rest, safe, cells: cells.join("") });
+      at += show + drop + rest;
+    }
+    return { rounds };
+  }
+  if (id === HILL_ID) {
+    const zones = [{ at: start, spot: 0 }];
+    for (let at = start + ZONE_EVERY; at < start + 200; at += ZONE_EVERY) {
+      let spot = Math.floor(rand() * HILL_SPOTS.length);
+      if (spot === zones.at(-1).spot) spot = (spot + 1 + Math.floor(rand() * (HILL_SPOTS.length - 1))) % HILL_SPOTS.length;
+      zones.push({ at, spot });
+    }
+    return { zones };
+  }
+  if (id === TAG_ID) return { pick: rand() };
   return {};
 }
 export const TILE_WARN = 2.2;
@@ -460,6 +622,38 @@ function lastFrame(f, course, L, t) {
     body(f, "sweep", "sweeper", "bar", 0, L.floorY + 0.55, 0, { length: 2 * RINGS[2][1], r: 0.26 }, 0, 0, 0,
       { angle: a, omega, lift: 4.6, power: 0.9, stun: 0.25 });
   }
+}
+// Color rush: which round is on, its colours, and what the board says.
+export function colorBoard(plan, t) {
+  const rounds = plan?.rounds;
+  if (!rounds?.length) return null;
+  const r = rounds.find((q) => t < q.at + q.show + q.drop + q.rest) ?? null;
+  if (!r) return { round: null, phase: "done", left: 0, cells: rounds.at(-1).cells, safe: null };
+  if (t < r.at) return { round: r.k, phase: "idle", left: r.at - t, cells: r.cells, safe: null };
+  const u = t - r.at;
+  const phase = u < r.show ? "show" : u < r.show + r.drop ? "drop" : "rest";
+  const left = phase === "show" ? r.show - u : phase === "drop" ? r.show + r.drop - u : r.show + r.drop + r.rest - u;
+  return { round: r.k, phase, left, cells: r.cells, safe: r.safe, show: r.show };
+}
+// King of the hill: the circle now, and where it goes next once that is announced.
+export function hillZone(L, plan, t) {
+  const zones = plan?.zones;
+  if (!zones?.length || t < zones[0].at) return null;
+  let k = 0;
+  while (k + 1 < zones.length && zones[k + 1].at <= t) k++;
+  const spot = (n) => { const [x, z] = HILL_SPOTS[n]; return { x, z, y: courseGround(L, x, z) }; };
+  const next = zones[k + 1] && zones[k + 1].at - t <= ZONE_NOTICE ? spot(zones[k + 1].spot) : null;
+  return { ...spot(zones[k].spot), r: ZONE_R, next, left: zones[k + 1] ? zones[k + 1].at - t : 0 };
+}
+export function inZone(zone, p) {
+  return !!zone && Math.hypot(p.x - zone.x, p.z - zone.z) <= zone.r && p.y > zone.y - 0.6 && p.y < zone.y + 2.2;
+}
+// Ice layers: the floe a player stands on, as a key "layer:cell".
+export function hexKey(L, x, z, y) {
+  const layer = L.layers.findIndex((top) => Math.abs(y - top) < 0.05);
+  if (layer < 0) return null;
+  const i = hexCell(L, x, z);
+  return i < 0 ? null : layer + ":" + i;
 }
 // Has the tile under (x, z) fallen by time t?
 export function tileGone(course, L, t, x, z) {
@@ -522,9 +716,27 @@ export function courseFloor(game, x, z, feet) {
   const top = courseStatic(L, x, z, feet);
   if (top === L.floorY && game.course?.traps?.length && holeAt(game.course, game.course.t, x, z)) return -Infinity;
   if (top === L.floorY && game.flight === LAST_ID && tileGone(game.course, L, game.course?.t ?? 0, x, z)) return -Infinity;
+  if (top === L.floorY && game.flight === COLOR_ID) {
+    const b = colorBoard(game.course?.plan, game.course?.t ?? 0), i = colorCell(x, z);
+    if (b?.phase === "drop" && i >= 0 && Number(b.cells[i]) !== b.safe) return -Infinity;
+  }
+  if (game.flight === HEX_ID) return hexFloor(L, game.course, x, z, feet);
   return top;
 }
 
+// The highest floe at or below the feet that is still there.
+export function hexFloor(L, course, x, z, feet) {
+  const i = hexCell(L, x, z), t = course?.t ?? 0;
+  if (i < 0) return -Infinity;
+  for (let layer = 0; layer < L.layers.length; layer++) {
+    const top = L.layers[layer];
+    if (top > feet + STEP_UP) continue;
+    const at = course?.cracked?.[layer + ":" + i];
+    if (at != null && t >= at + CRACK) continue;
+    return top;
+  }
+  return -Infinity;
+}
 const gateShut = (game, p) => game.phase !== "impact" && game.course?.warden !== p.id;
 // Walls, pillars, platform sides and the start gate. Slides along what it meets.
 export function courseConstrain(game, p, nx, nz) {

@@ -8,7 +8,7 @@ import { flightDeckHeight, flightFrame, flightContact } from "./flight.js";
 import { CABIN_ID, isCabinRide } from "./cabin.js";
 import { cabinBotInput } from "./cabin-bot.js";
 import { localThreatAt } from "./evolving-hazards.js";
-import { courseContact, courseFloor, courseFrame, courseLayout, WALL_ID, LAST_ID, wallAt, WALL_DEPTH, RINGS, TILE_WARN, sweepAngle } from "./course.js";
+import { courseContact, courseFloor, courseFrame, courseLayout, courseGround, colorBoard, colorCell, cellCenter as colorCellCenter, hillZone, inZone, hexCell, CRACK, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, WALL_ID, LAST_ID, wallAt, WALL_DEPTH, RINGS, TILE_WARN, sweepAngle } from "./course.js";
 
 const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔", "BOT · 浪花", "BOT · 礁石", "BOT · 海鸥", "BOT · 锚链", "BOT · 潮声", "BOT · 星港", "BOT · 渔火", "BOT · 风帆"];
 // A room always keeps one seat for a person.
@@ -279,10 +279,202 @@ function lastBotInput(game, p, memory) {
   }
   return move;
 }
+// Walk toward a goal (or away from a threat) along whichever of 16 headings keeps the feet on
+// the floor and does not run into a container or pillar in the next stretch.
+function steer(game, p, { goal = null, flee = null, reach = 2.2, jumpy = true } = {}) {
+  const L = courseLayout(game.flight);
+  let best = WAIT, bestScore = -Infinity;
+  for (const [dx, dz] of bearings) {
+    let x = p.x, z = p.z, feet = p.y, ok = true, climbed = false;
+    for (let k = 1; k <= 6 && ok; k++) {
+      const nx = p.x + dx * reach * k / 6, nz = p.z + dz * reach * k / 6;
+      const top = courseGround(L, nx, nz);
+      if (top > feet + 1.3) break;
+      const floor = courseFloor(game, nx, nz, feet + 1.3);
+      if (!Number.isFinite(floor) || floor < L.floorY - 0.5) { ok = false; break; }
+      if (floor > feet + 0.45) climbed = true;
+      x = nx; z = nz; feet = floor;
+    }
+    if (!ok) continue;
+    const moved = Math.hypot(x - p.x, z - p.z);
+    let score = moved * 0.2;
+    if (goal) score -= Math.hypot(goal.x - x, goal.z - z);
+    if (flee) for (const f of flee) score += Math.min(9, Math.hypot(f.x - x, f.z - z)) * f.weight;
+    if (moved < 0.3) score -= 3;
+    if (score > bestScore) { bestScore = score; best = { x: dx, z: dz, jump: jumpy && climbed && p.grounded, sprint: true }; }
+  }
+  if (goal && distance(p, goal) < 0.35) return WAIT;
+  return best;
+}
+const colorClaims = new WeakMap();
+// Color rush: after a short read of the board, head for the nearest tile of the called colour.
+function colorBotInput(game, p, memory) {
+  const c = game.course, b = colorBoard(c.plan, c.t);
+  if (!b || b.safe == null) return memory.spot ? toward(p, memory.spot, 0.3, false) : WAIT;
+  if (memory.round !== b.round) {
+    memory.round = b.round;
+    memory.react = c.t + 0.35 + Math.random() * 0.7;
+    // Now and then a bot misreads the board, more often as the rounds speed up.
+    memory.wrong = Math.random() < 0.02 + b.round * 0.012;
+    memory.spot = null;
+  }
+  if (c.t < memory.react) return WAIT;
+  if (!memory.spot) {
+    const want = memory.wrong ? (b.safe + 1) % 3 : b.safe;
+    // Bots spread out: a tile another bot has claimed this round counts as further away.
+    const claimed = colorClaims.get(c) ?? new Map();
+    colorClaims.set(c, claimed);
+    const mine = claimed.get(b.round) ?? new Set();
+    claimed.set(b.round, mine);
+    let best = null, bestD = Infinity, bestI = -1;
+    for (let i = 0; i < b.cells.length; i++) {
+      if (Number(b.cells[i]) !== want) continue;
+      const cc = colorCellCenter(i), d = distance(p, cc) + Math.random() * 0.8 + (mine.has(i) ? 4 : 0);
+      if (d < bestD) { bestD = d; best = cc; bestI = i; }
+    }
+    if (bestI >= 0) mine.add(bestI);
+    memory.spot = best && { x: best.x + (Math.random() - 0.5) * 0.5, z: best.z + (Math.random() - 0.5) * 0.5 };
+  }
+  if (!memory.spot) return WAIT;
+  const move = toward(p, memory.spot, 0.2, distance(p, memory.spot) > 1.5);
+  if (b.phase === "drop" && Number(b.cells[colorCell(p.x, p.z)]) === b.safe) return WAIT;
+  return move;
+}
+// Ice layers: keep stepping onto floes nobody has cracked, nearer the middle of the layer.
+function hexBotInput(game, p, memory) {
+  const c = game.course, L = courseLayout(HEX_ID), t = c.t;
+  const layer = L.layers.findIndex((top) => Math.abs(p.y - top) < 0.6);
+  let best = WAIT, bestScore = -Infinity;
+  memory.wander ??= Math.random() * Math.PI * 2;
+  memory.wander += (Math.random() - 0.5) * 0.5;
+  for (const [dx, dz] of bearings) {
+    let score = 0;
+    for (const d of [1.2, 2.4, 3.6]) {
+      const x = p.x + dx * d, z = p.z + dz * d, i = hexCell(L, x, z);
+      if (i < 0) { score -= 6; break; }
+      const at = layer >= 0 ? c.cracked?.[layer + ":" + i] : null;
+      score += at == null ? 1.2 : t < at + CRACK ? -0.6 : -4;
+    }
+    score -= Math.hypot(p.x + dx * 2, p.z + dz * 2) * 0.12;
+    score += Math.cos(Math.atan2(dz, dx) - memory.wander) * 0.4;
+    if (score > bestScore) { bestScore = score; best = { x: dx, z: dz, jump: false, sprint: Math.random() < 0.25 }; }
+  }
+  return best;
+}
+// King of the hill: get into the circle (or where it is going), shove anyone sharing it.
+function hillBotInput(game, p, memory) {
+  const c = game.course, L = courseLayout(HILL_ID), zone = hillZone(L, c.plan, c.t);
+  if (!zone) return WAIT;
+  const target = zone.next && zone.left < 1.8 ? zone.next : zone;
+  memory.hillOffset ??= { x: (Math.random() - 0.5) * 2, z: (Math.random() - 0.5) * 2 };
+  const goal = { x: target.x + memory.hillOffset.x, z: target.z + memory.hillOffset.z };
+  if (inZone(zone, p) && memory.clock - (memory.shoved ?? -9) > 1.1) {
+    const rival = game.players.find((q) => q !== p && c.runners[q.id] && q.space === "field" && distance(p, q) < 1.6);
+    if (rival && Math.random() < 0.6) {
+      memory.shoved = memory.clock;
+      const d = Math.max(0.01, distance(p, rival));
+      return { x: (rival.x - p.x) / d * 0.4, z: (rival.z - p.z) / d * 0.4, jump: false, sprint: false, use: true };
+    }
+  }
+  return steer(game, p, { goal });
+}
+// Shark tag: a walking grid of the pier (1 m cells), and path distances across it.
+const NAV = 17, navCache = new Map();
+function navGrid(L) {
+  let grid = navCache.get(L.id);
+  if (grid) return grid;
+  const n = NAV * 2 + 1;
+  grid = { n, open: new Uint8Array(n * n) };
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = i - NAV, z = j - NAV;
+    let ok = true;
+    for (const [ox, oz] of [[0, 0], [0.45, 0.45], [-0.45, 0.45], [0.45, -0.45], [-0.45, -0.45]]) {
+      const top = courseGround(L, x + ox, z + oz);
+      if (!(top >= L.floorY - 0.1 && top <= L.floorY + 0.1)) ok = false;
+    }
+    grid.open[j * n + i] = ok ? 1 : 0;
+  }
+  navCache.set(L.id, grid);
+  return grid;
+}
+const navCell = (g, x, z) => {
+  const i = Math.round(x) + NAV, j = Math.round(z) + NAV;
+  return i < 0 || j < 0 || i >= g.n || j >= g.n ? -1 : j * g.n + i;
+};
+const STEPS8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+function navField(g, sources) {
+  const dist = new Float32Array(g.n * g.n).fill(Infinity), queue = [];
+  for (const s of sources) if (s >= 0) { dist[s] = 0; queue.push(s); }
+  for (let h = 0; h < queue.length; h++) {
+    const c = queue[h], i = c % g.n, j = (c - i) / g.n;
+    for (const [di, dj] of STEPS8) {
+      const ni = i + di, nj = j + dj, k = nj * g.n + ni;
+      if (ni < 0 || nj < 0 || ni >= g.n || nj >= g.n || !g.open[k]) continue;
+      if (di && dj && (!g.open[j * g.n + ni] || !g.open[nj * g.n + i])) continue;
+      const d = dist[c] + (di && dj ? 1.41 : 1);
+      if (d < dist[k] - 1e-6) { dist[k] = d; queue.push(k); }
+    }
+  }
+  return dist;
+}
+// The open cell nearest to a point (a player standing on a crate or by a wall).
+function nearestOpen(g, x, z) {
+  let best = -1, bestD = Infinity;
+  for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+    const k = navCell(g, x + di, z + dj);
+    if (k < 0 || !g.open[k]) continue;
+    const i = k % g.n - NAV, j = Math.floor(k / g.n) - NAV, d = Math.hypot(i - x, j - z);
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  return best;
+}
+// Walk down (or up) a distance field: the best cell within two steps, then head for it.
+function followField(g, p, dist, sign) {
+  const here = nearestOpen(g, p.x, p.z);
+  if (here < 0) return null;
+  let best = here, bestV = sign * dist[here];
+  const hi = here % g.n, hj = (here - hi) / g.n;
+  for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+    const ni = hi + di, nj = hj + dj, k = nj * g.n + ni;
+    if (ni < 0 || nj < 0 || ni >= g.n || nj >= g.n || !g.open[k] || !Number.isFinite(dist[k])) continue;
+    const v = sign * dist[k] - Math.hypot(di, dj) * 0.05;
+    if (v < bestV) { bestV = v; best = k; }
+  }
+  const x = best % g.n - NAV, z = Math.floor(best / g.n) - NAV;
+  return { x, z };
+}
+// Sharks run down the nearest runner along the grid; runners move to where sharks are furthest.
+function tagBotInput(game, p, memory) {
+  const c = game.course, sharks = c.sharks ?? {}, L = courseLayout(TAG_ID), g = navGrid(L);
+  const field = game.players.filter((q) => q !== p && c.runners[q.id] && q.space === "field");
+  if (sharks[p.id] != null) {
+    if (c.t < (c.release ?? 0) || (c.t - sharks[p.id] < 2.5 && !c.first?.includes(p.id))) return WAIT;
+    const prey = field.filter((q) => sharks[q.id] == null).sort((a, b) => distance(p, a) - distance(p, b))[0];
+    if (!prey) return WAIT;
+    if (distance(p, prey) < 2.2 && Math.abs(prey.y - p.y) < 0.6) return toward(p, prey, 0.05, true);
+    const step = followField(g, p, navField(g, [nearestOpen(g, prey.x, prey.z)]), 1);
+    if (!step) return toward(p, prey, 0.05, true);
+    const move = toward(p, step, 0.05, true);
+    // Hop onto a crate when the runner is up on one.
+    if (prey.y > p.y + 0.5 && distance(p, prey) < 3 && p.grounded) move.jump = true;
+    return move;
+  }
+  const hunters = field.filter((q) => sharks[q.id] != null);
+  if (!hunters.length) return steer(game, p, { goal: { x: Math.cos(p.slot) * 6, z: Math.sin(p.slot) * 6 } });
+  const near = hunters.reduce((m, q) => Math.min(m, distance(p, q)), Infinity);
+  if (near > 9 && memory.idleGoal && distance(p, memory.idleGoal) > 0.6) return toward(p, memory.idleGoal, 0.3, false);
+  const step = followField(g, p, navField(g, hunters.map((q) => nearestOpen(g, q.x, q.z))), -1);
+  memory.idleGoal = step;
+  return step ? toward(p, step, 0.05, near < 6) : WAIT;
+}
 function courseInput(game, p, memory) {
   const c = game.course, L = courseLayout(c.id), rec = c.runners[p.id];
   if (!rec || rec.out || rec.finishedAt != null && c.id !== "course-castle") return WAIT;
   if (c.id === WALL_ID) return game.phase === "impact" ? wallBotInput(game, p, memory) : toward(p, { x: ((p.slot % 4) - 1.5) * 2.4, z: 2 + Math.floor(p.slot / 4) });
+  if (c.id === COLOR_ID) return game.phase === "impact" ? colorBotInput(game, p, memory) : toward(p, { x: ((p.slot % 4) - 1.5) * 3, z: Math.floor(p.slot / 4) * 3 - 2 });
+  if (c.id === HEX_ID) return game.phase === "impact" ? hexBotInput(game, p, memory) : WAIT;
+  if (c.id === HILL_ID) return game.phase === "impact" ? hillBotInput(game, p, memory) : WAIT;
+  if (c.id === TAG_ID) return game.phase === "impact" ? tagBotInput(game, p, memory) : WAIT;
   if (c.id === LAST_ID) return game.phase === "impact" ? lastBotInput(game, p, memory)
     : toward(p, { x: Math.cos(p.slot * 2.1) * 6, z: Math.sin(p.slot * 2.1) * 6 });
   if (game.phase !== "impact") {

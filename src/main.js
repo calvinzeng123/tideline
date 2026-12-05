@@ -33,7 +33,7 @@ import { radar } from "./radar.js";
 import { nearbyThreat, relativeBearing } from "./threat-cues.js";
 import { hazardTitle, hazardTip, hazardAdvice, mapHazardKeys } from "./field-guidance.js";
 import { getMap, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, isArena, wallAt, WALL_DEPTH, WAVES, RINGS, TILE_WARN, sweepAngle, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, arenaKind, shoves, colorBoard, colorCell, hillZone, inZone, hexKey, CRACK, isArena, wallAt, WALL_DEPTH, WAVES, RINGS, TILE_WARN, sweepAngle, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame } from "./course.js";
 import { SIGNALS } from "./crew-signals.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1075,16 +1075,25 @@ function showCourseOutcome(next, report) {
   const c = report.course, info = COURSE_INFO[c.id], castle = c.id === CASTLE_ID;
   const mine = report.survivors.includes(session.id), first = report.survivorNames[0];
   $("#outcome-place").textContent = report.sceneName + " · " + info.title + " · 第 " + report.round + " 回合";
-  const arena = isArena(c.id), many = report.survivors.length > 1;
-  $("#outcome-title").textContent = arena
-    ? (mine ? (many ? "你和 " + (report.survivors.length - 1) + " 名队友坚持到了最后！" : c.id === WALL_ID ? "你穿过了最后的墙！" : "你是最后站在台上的人！")
-      : first ? first + (many ? " 等 " + report.survivors.length + " 人" : "") + (c.id === WALL_ID ? " 穿墙到最后" : " 留在了台上") : "没人坚持到最后")
+  const arena = isArena(c.id), many = report.survivors.length > 1, kind = arenaKind(c.id);
+  const lastWords = { [WALL_ID]: ["你穿过了最后的墙！", " 穿墙到最后"], [LAST_ID]: ["你是最后站在台上的人！", " 留在了台上"],
+    [COLOR_ID]: ["你是最后站对颜色的人！", " 站到了最后"], [HEX_ID]: ["你是最后一个还在冰上的人！", " 留在了冰上"] }[c.id] ?? ["你坚持到了最后！", " 坚持到了最后"];
+  $("#outcome-title").textContent = kind === "score"
+    ? (mine ? (many ? "你和对手并列第一！" : "你占领了山头！") : first ? first + (many ? " 等人并列第一" : " 占领了山头") : "这回合没人得分")
+    : kind === "tag"
+    ? (c.verdict === "sharks" ? (mine ? "你是鲨鱼，所有人都被你们抓到了！" : "所有人都被抓到了，鲨鱼获胜")
+      : mine ? "你躲过了鲨鱼！" : first + (many ? " 等 " + report.survivors.length + " 人" : "") + " 躲过了鲨鱼")
+    : arena
+    ? (mine ? (many ? "你和 " + (report.survivors.length - 1) + " 名队友坚持到了最后！" : lastWords[0])
+      : first ? first + (many ? " 等 " + report.survivors.length + " 人" : "") + lastWords[1] : "没人坚持到最后")
     : castle
     ? (c.verdict === "runners"
       ? (mine ? "你闯过了古堡！下回合由你操控" : first + " 闯到了王座")
       : (c.wardenId === session.id ? "你守住了古堡！" : (c.wardenName || "古堡机关") + " 守住了古堡"))
     : (first ? (mine ? "冲线第一！" : first + " 夺得第一") : "这回合没人冲线");
-  const time = (r) => arena
+  const time = (r) => kind === "score" ? r.progress + " 分"
+    : kind === "tag" ? (r.shark ? "最初的鲨鱼" : r.progress == null ? "没被抓到" : "第 " + r.progress + " 秒被抓")
+    : arena
     ? (c.id === WALL_ID ? (r.out ? "穿过 " + r.progress + " 面墙后落水" : "穿过 " + r.progress + " 面墙 · 站到最后") : (r.out ? "坚持 " + r.progress + " s" : "留在台上"))
     : r.time != null ? r.time.toFixed(1) + " s" : r.out ? "出局 · " + r.progress + " m" : "检查点 " + r.cp + " · " + r.progress + " m";
   const members = $("#outcome-members");
@@ -1213,7 +1222,7 @@ function updateHUD() {
   const usable = own.item && !own.itemUsed && own.alive && own.space === "field" && (state.phase === "impact" || state.phase === "warning");
   const itemDef = own.item ? itemById[own.item] : null;
   // On the last stand Q (or the button) shoves instead.
-  const shove = state.course?.id === LAST_ID && state.course.runners?.[own.id] && !state.course.runners[own.id].out &&
+  const shove = shoves(state.course?.id) && state.course.runners?.[own.id] && !state.course.runners[own.id].out &&
     own.space === "field" && state.phase === "impact";
   $("#use-item").hidden = !usable && !shove;
   $("#use-item span").textContent = shove ? "✋" : itemDef?.icon || "";
@@ -1576,7 +1585,9 @@ function comingWall(c, me) {
   return null;
 }
 function arenaHud(local, me, rec, time) {
-  const c = local.course, wall = c.id === WALL_ID;
+  const c = local.course;
+  if (c.id === COLOR_ID || c.id === HEX_ID || c.id === HILL_ID || c.id === TAG_ID) return moreHud(local, me, rec, time);
+  const wall = c.id === WALL_ID;
   const recs = Object.values(c.runners), standing = recs.filter((r) => !r.out).length;
   let objective = "", distance = "", urgent = false;
   let detail = (wall ? "已穿过 " + (c.wave || 0) + "/" + WAVES + " 面墙　" : "") + "存活 " + standing + "/" + recs.length;
@@ -1612,6 +1623,72 @@ function arenaHud(local, me, rec, time) {
   }
   return { objective, distance, detail, urgent };
 }
+// Color rush, ice layers, king of the hill and shark tag.
+function moreHud(local, me, rec, time) {
+  const c = local.course, recs = Object.values(c.runners), standing = recs.filter((r) => !r.out).length;
+  let objective = "", distance = "", urgent = false, detail = "";
+  const warn = local.phase === "warning";
+  if (c.id === COLOR_ID || c.id === HEX_ID) {
+    detail = "存活 " + standing + "/" + recs.length;
+    if (rec.out) return { objective: "你掉下去出局了，观战中", distance: "", detail, urgent: false };
+    if (warn) return { objective: c.id === COLOR_ID ? "大屏会喊出一种颜色：倒数结束前站到那种颜色的地块上" : "冰块被踩过不到一秒就碎，开始后要一直移动", distance: time + " s", detail, urgent: time <= 3 };
+  }
+  if (c.id === COLOR_ID) {
+    const b = colorBoard(c.plan, c.t), cell = colorCell(me.x, me.z), on = cell >= 0 ? Number(b?.cells[cell]) : -1;
+    detail = (b?.round ? "第 " + b.round + " 轮　" : "") + detail;
+    if (!b || b.safe == null) objective = "准备，下一种颜色马上出现";
+    else if (b.phase === "show") {
+      const color = COLORS[b.safe].name;
+      objective = on === b.safe ? "站在" + color + "上，别离开！" : "快！站到" + color + "的地块上";
+      distance = b.left.toFixed(1) + " s";
+      urgent = on !== b.safe || b.left < 1.2;
+    } else if (b.phase === "drop") { objective = "地块正在落下，站稳别动"; urgent = true; }
+    else objective = "地块回来了，准备下一轮";
+  } else if (c.id === HEX_ID) {
+    const L = courseLayout(HEX_ID), layer = L.layers.findIndex((top) => Math.abs(me.y - top) < 0.6);
+    const key = hexKey(L, me.x, me.z, me.y), cracking = key && c.cracked?.[key] != null;
+    objective = cracking ? "脚下的冰在碎，快走！" : "一直移动，踩没人踩过的冰";
+    urgent = Boolean(cracking);
+    distance = layer >= 0 ? "第 " + (layer + 1) + " 层" : "";
+    detail += "　共 " + L.layers.length + " 层";
+  } else if (c.id === HILL_ID) {
+    const L = courseLayout(HILL_ID), zone = hillZone(L, c.plan, c.t);
+    const ranked = Object.entries(c.runners).sort((a, b) => b[1].score - a[1].score);
+    const place = ranked.findIndex(([id]) => id === me.id) + 1;
+    detail = "得分 " + Math.floor(rec.score || 0) + "　第 " + place + "/" + ranked.length + " 名　Q 推人" + ((me.shoveReadyAt ?? 0) > local.elapsed ? "（冷却）" : "");
+    if (warn) return { objective: "光圈出现后站进去得分；几个人一起站就平分，用 Q 把人推出去", distance: time + " s", detail, urgent: time <= 3 };
+    if (!zone) objective = "光圈马上出现";
+    else if (inZone(zone, me)) {
+      objective = c.hold === me.id ? "你独占光圈，每秒 +1 分！" : "圈里还有别人，分数被平分：用 Q 推出去";
+      urgent = c.hold !== me.id;
+    } else {
+      objective = "去光圈！" + (zone.next ? "（光圈马上要移到虚线圈）" : "");
+      distance = Math.round(Math.hypot(zone.x - me.x, zone.z - me.z)) + " m";
+    }
+    if (zone?.next && zone.left < ZONE_NOTICE_HUD) { distance = zone.left.toFixed(1) + " s 后移动"; }
+  } else if (c.id === TAG_ID) {
+    const sharks = c.sharks ?? {}, shark = sharks[me.id] != null;
+    const free = recs.filter((r) => r.caughtAt == null).length;
+    detail = "未被抓 " + free + "/" + recs.length + "　鲨鱼 " + Object.keys(sharks).length;
+    if (warn) return { objective: "开局会随机选出一条鲨鱼：被它碰到就变成鲨鱼。坚持到时间结束", distance: time + " s", detail, urgent: time <= 3 };
+    const pen = (c.release ?? 0) - c.t;
+    if (shark) {
+      const prey = local.players.filter((q) => c.runners[q.id] && sharks[q.id] == null && q.space === "field")
+        .reduce((m, q) => Math.min(m, Math.hypot(q.x - me.x, q.z - me.z)), Infinity);
+      objective = pen > 0 ? "你是鲨鱼！" + Math.ceil(pen) + " 秒后出发" : "你是鲨鱼：去碰其他人，把他们也变成鲨鱼";
+      distance = Number.isFinite(prey) ? "最近 " + Math.round(prey) + " m" : "";
+      urgent = pen > 0;
+    } else {
+      const near = local.players.filter((q) => sharks[q.id] != null && q.space === "field")
+        .reduce((m, q) => Math.min(m, Math.hypot(q.x - me.x, q.z - me.z)), Infinity);
+      objective = near < 5 ? "鲨鱼就在附近，快跑！" : pen > 0 ? "鲨鱼 " + Math.ceil(pen) + " 秒后出发，快散开" : "躲开鲨鱼，坚持到时间结束";
+      distance = Number.isFinite(near) ? "鲨鱼 " + Math.round(near) + " m" : "";
+      urgent = near < 5;
+    }
+  }
+  return { objective, distance, detail, urgent };
+}
+const ZONE_NOTICE_HUD = 3.5;
 function tileHas(i, x, z) {
   const tile = courseLayout(LAST_ID).tiles[i], r = Math.hypot(x, z), a = (Math.atan2(z, x) + Math.PI * 2) % (Math.PI * 2);
   return r >= tile.r0 && r < tile.r1 && a >= tile.a0 && a < tile.a1;
@@ -1632,6 +1709,8 @@ function courseEvents(local) {
     else if (mine && e.kind === "hit") { showReveal(e.detail === "spikes" ? "踩中地刺" : e.detail === "anvil" ? "被落锤砸中" : "被机关击倒", icon("quake"), "失去一条命"); cue("impact"); }
     else if (e.kind === "out") { showReveal(mine ? (isArena(c.id) ? "落水出局" : "生命耗尽") : e.name + " 出局", icon("close"), mine ? "跟随队友观战" : isArena(c.id) ? "还剩 " + Object.values(c.runners).filter((r) => !r.out).length + " 人" : "挑战者出局"); if (mine) cue("impact"); }
     else if (e.kind === "wave") { const r = c.runners?.[session.id]; if (r && !r.out) { showReveal("穿过第 " + e.detail + " 面墙", icon("wall"), e.detail >= WAVES ? "全部穿过！" : "下一面更快"); cue("scan"); } }
+    else if (e.kind === "shark") { showReveal(mine ? "你是鲨鱼！" : e.name + " 是鲨鱼", icon("fin"), mine ? "3 秒后出发，去碰其他人" : "快散开，3 秒后它就出发"); cue(mine ? "scan" : "impact"); }
+    else if (e.kind === "caught") { showReveal(mine ? "你被抓到了，现在你也是鲨鱼" : e.name + " 被 " + e.detail + " 抓到", icon("fin"), mine ? "去抓剩下的人" : "还剩 " + Object.values(c.runners).filter((r) => r.caughtAt == null).length + " 人"); cue(mine ? "impact" : "scan"); }
     else if (e.kind === "shove" && e.detail === session.id) { showReveal("被 " + e.name + " 推了一把", icon("target"), "稳住，别掉下去"); cue("impact"); }
   }
 }

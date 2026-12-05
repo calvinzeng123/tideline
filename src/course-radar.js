@@ -1,4 +1,4 @@
-import { CASTLE_ID, LAST_ID, WALL_ID, courseFrame, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH } from "./course.js";
+import { CASTLE_ID, LAST_ID, WALL_ID, COLOR_ID, HEX_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, courseFrame, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH } from "./course.js";
 
 // The course from above, scrolled to follow you (or the warden's view), up the track.
 export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = null) {
@@ -7,7 +7,8 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
   const self = state.players.find((p) => p.id === selfId);
   const arena = L.arena;
   const center = arena ? { x: 0, z: state.flight === WALL_ID ? -2 : 0 } : focus || self || { x: 0, z: L.spawn.z };
-  const scale = arena ? size / (large ? 30 : 28) : large ? size / 120 : size / 70, mid = size / 2;
+  const span = state.flight === TAG_ID ? 38 : state.flight === HEX_ID ? 26 : 30;
+  const scale = arena ? size / (large ? span : span - 2) : large ? size / 120 : size / 70, mid = size / 2;
   const sx = (x) => mid + (x - center.x) * scale, sz = (z) => mid + (z - center.z) * scale;
   ctx.save();
   ctx.fillStyle = state.flight === CASTLE_ID ? "#0f2b2a" : "#0c3550";
@@ -28,11 +29,57 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
       ctx.fill();
     }
   }
+  if (state.flight === COLOR_ID) {
+    const board = frame?.board, H = GRID * CELL / 2;
+    for (let i = 0; i < GRID * GRID; i++) {
+      const k = board ? Number(board.cells[i]) : i % COLORS.length;
+      if (board?.phase === "drop" && board.safe != null && k !== board.safe) continue;
+      ctx.globalAlpha = board?.phase === "show" && board.safe != null && k !== board.safe ? 0.45 : 1;
+      ctx.fillStyle = COLORS[k].hex;
+      ctx.fillRect(sx(-H + (i % GRID) * CELL) + 0.5, sz(-H + Math.floor(i / GRID) * CELL) + 0.5, CELL * scale - 1, CELL * scale - 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (state.flight === HEX_ID) {
+    // The layer you are on (or the highest still standing below you).
+    const y = self?.y ?? L.layers[0];
+    const layer = Math.max(0, L.layers.findIndex((top) => top <= y + 0.6));
+    const gone = new Map((frame?.tiles ?? []).filter((t) => t.layer === layer).map((t) => [t.i, t]));
+    const r = HEX_SIZE * scale * 0.92;
+    for (const cell of L.cells) {
+      const st = gone.get(cell.i);
+      if (st?.fall != null) continue;
+      ctx.fillStyle = st ? "#ff8a6a" : ["#e9f7ff", "#9fe3f0", "#6fb4ea"][layer];
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) ctx.lineTo(sx(cell.x) + Math.cos(k * Math.PI / 3) * r, sz(cell.z) + Math.sin(k * Math.PI / 3) * r);
+      ctx.fill();
+    }
+  }
   for (const b of L.blocks) {
-    if (b.kind === "disc") continue;
-    ctx.fillStyle = b.kind === "wall" || b.kind === "pillar" || b.kind === "tower" ? "#8c7a66"
+    if (b.kind === "disc" || b.tone === "neon") continue;
+    ctx.fillStyle = b.kind === "container" ? ["#c8402f", "#2f6fb8", "#3c9a5a", "#e08a2a"][b.tone ?? 0] : b.kind === "crate" ? "#c9925a"
+      : b.tone === "court" ? "#cdb48a" : b.tone === "pier" ? "#8f8070" : b.kind === "ruin" ? "#a88a66"
+      : b.kind === "wall" || b.kind === "pillar" || b.kind === "tower" ? "#8c7a66"
       : b.kind === "bridge" ? "#b88a58" : b.kind === "pad" ? "#e8935a" : state.flight === CASTLE_ID ? "#b9b3a4" : "#d7e3e8";
     ctx.fillRect(sx(b.x0), sz(b.z0), (b.x1 - b.x0) * scale, (b.z1 - b.z0) * scale);
+  }
+  if (frame?.zone) {
+    const z = frame.zone, held = c?.hold;
+    ctx.fillStyle = held === "contested" ? "#ff7a4a66" : held ? "#8cffc866" : "#ffd25a66";
+    ctx.strokeStyle = held === "contested" ? "#ff7a4a" : held ? "#8cffc8" : "#ffd25a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(sx(z.x), sz(z.z), z.r * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (z.next) {
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(sx(z.next.x), sz(z.next.z), z.r * scale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
   ctx.lineWidth = 2;
   L.checkpoints.forEach((cp, i) => {
@@ -87,7 +134,8 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
   for (const p of state.players) {
     if (p.space !== "field" || p.spectating) continue;
     const me = p.id === selfId;
-    ctx.fillStyle = me ? "#cdff69" : c?.warden === p.id ? "#e8b64a" : "#ffffff";
+    const shark = c?.sharks?.[p.id] != null;
+    ctx.fillStyle = me ? (shark ? "#ff5a4a" : "#cdff69") : shark ? "#ff3a2a" : c?.warden === p.id ? "#e8b64a" : "#ffffff";
     ctx.beginPath();
     if (me) {
       const a = Math.atan2(-Math.sin(yaw), -Math.cos(yaw));
@@ -102,7 +150,7 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
       ctx.restore();
       void a;
     } else {
-      ctx.arc(sx(p.x), sz(p.z), 3.2, 0, Math.PI * 2);
+      ctx.arc(sx(p.x), sz(p.z), shark ? 4.4 : 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }

@@ -146,7 +146,7 @@ test("walls stop runners and a lone castle runner gets a castle that plays itsel
   for (let i = 0; i < 120; i++) stepGame(g, new Map([["p", { x: 1, z: 0, sprint: true }]]));
   const wall = L.blocks.filter((b) => b.kind === "wall" && b.x0 > 0 && b.z0 < -30 && b.z1 > -30).map((b) => b.x0);
   assert.ok(wall.length && p.x < Math.min(...wall), "held by the wall");
-  for (let i = 0; i < 20 / STEP; i++) stepGame(g, new Map([["p", { x: 0, z: 0 }]]));
+  for (let i = 0; i < 40 / STEP && !g.course.traps.length; i++) stepGame(g, new Map([["p", { x: 0, z: 0 }]]));
   assert.ok(g.course.traps.length > 0, "the castle builds its own traps");
 });
 
@@ -222,4 +222,81 @@ test("last stand: rings fall from the outside in, the centre stays, and Q shoves
   assert.equal(g.phase, "intermission");
   assert.deepEqual(g.lastOutcome.survivors, ["p"]);
   void RINGS; void STAGE_BACK;
+});
+
+import { COLOR_ID, HEX_ID, HILL_ID, TAG_ID, colorBoard, cellCenter, CRACK, hillZone, HILL_SPOTS } from "../src/course.js";
+function arena(id, names = ["p", "q"]) {
+  const g = newGame("", 11), players = names.map((n) => addPlayer(g, n, n.toUpperCase()));
+  assert.ok(startFieldPractice(g, names[0], id));
+  next(g);
+  assert.equal(g.phase, "impact");
+  return { g, c: g.course, L: courseLayout(id), players };
+}
+
+test("color rush: when the board drops the floor, only the called colour holds", () => {
+  const { g, c, L, players: [a, b] } = arena(COLOR_ID);
+  const r = c.plan.rounds[0];
+  assert.ok(c.plan.rounds.length >= 10 && r.show > 1);
+  const cells = [...r.cells].map(Number), safe = cells.indexOf(r.safe), bad = cells.findIndex((k) => k !== r.safe);
+  assert.ok(safe >= 0 && bad >= 0);
+  c.t = r.at + r.show + 0.05;
+  assert.equal(colorBoard(c.plan, c.t).phase, "drop");
+  const s = cellCenter(safe), u = cellCenter(bad);
+  put(a, L, s.x, s.z);
+  put(b, L, u.x, u.z);
+  for (let i = 0; i < 2 / STEP && !c.runners.q.out; i++) stepGame(g, idle);
+  assert.equal(c.runners.q.out, true, "the wrong colour fell away");
+  assert.equal(c.runners.p.out, false);
+  assert.ok(Math.abs(a.y - L.floorY) < 0.05, "the right colour held");
+});
+
+test("ice layers: a floe cracks underfoot, breaks, and drops you to the layer below", () => {
+  const { g, c, L, players: [a, b] } = arena(HEX_ID);
+  put(a, L, 0, 0);
+  put(b, L, L.cells.at(-1).x, L.cells.at(-1).z);
+  stepGame(g, idle);
+  const mid = L.index.get("0,0");
+  assert.ok(c.cracked["0:" + mid] != null, "the floe under a cracked");
+  for (let i = 0; i < (CRACK + 1.4) / STEP; i++) stepGame(g, idle);
+  assert.ok(Math.abs(a.y - L.layers[1]) < 0.05, "landed on the middle layer");
+  assert.ok(c.cracked["1:" + mid] != null, "and cracked that one too");
+  assert.equal(c.runners.p.out, false);
+});
+
+test("king of the hill: the circle pays a lone holder a point a second and splits it when shared", () => {
+  const { g, c, L, players: [a, b] } = arena(HILL_ID);
+  c.t = c.plan.zones[0].at + 0.05;
+  const zone = hillZone(L, c.plan, c.t);
+  assert.ok(zone && HILL_SPOTS.some(([x, z]) => x === zone.x && z === zone.z));
+  Object.assign(a, { x: zone.x, z: zone.z, y: zone.y, vx: 0, vy: 0, vz: 0, grounded: true });
+  Object.assign(b, { x: zone.x + 12, z: zone.z, y: L.floorY, vx: 0, vy: 0, vz: 0, grounded: true });
+  if (Math.abs(b.x) > 12) b.x = zone.x - 12;
+  for (let i = 0; i < 1 / STEP; i++) stepGame(g, idle);
+  assert.ok(Math.abs(c.runners.p.score - 1) < 0.1 && c.runners.q.score === 0);
+  assert.equal(c.hold, "p");
+  Object.assign(b, { x: zone.x + 1.2, z: zone.z, y: zone.y, vx: 0, vy: 0, vz: 0, grounded: true });
+  Object.assign(a, { x: zone.x - 1.2 });
+  for (let i = 0; i < 1 / STEP; i++) stepGame(g, idle);
+  assert.equal(c.hold, "contested");
+  assert.ok(Math.abs(c.runners.p.score - 1.5) < 0.12 && Math.abs(c.runners.q.score - 0.5) < 0.12);
+});
+
+test("shark tag: one shark is picked and penned, a touch turns a runner, and all caught means the sharks win", () => {
+  const { g, c, L, players } = arena(TAG_ID);
+  stepGame(g, idle);
+  const sharks = Object.keys(c.sharks);
+  assert.equal(sharks.length, 1);
+  const shark = players.find((p) => p.id === sharks[0]), prey = players.find((p) => p.id !== sharks[0]);
+  assert.deepEqual([shark.x, shark.z], [L.sharkSpawn.x, L.sharkSpawn.z]);
+  put(prey, L, shark.x + 0.6, shark.z);
+  stepGame(g, idle);
+  assert.equal(c.sharks[prey.id], undefined, "penned sharks catch nobody");
+  c.t = c.release + 0.1;
+  put(prey, L, shark.x + 0.6, shark.z);
+  stepGame(g, idle);
+  assert.ok(c.sharks[prey.id] != null, "caught");
+  for (let i = 0; i < 4 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
+  assert.equal(g.phase, "intermission");
+  assert.equal(g.lastOutcome.course.verdict, "sharks");
+  assert.deepEqual(g.lastOutcome.survivors, [shark.id]);
 });
