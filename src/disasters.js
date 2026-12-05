@@ -1,4 +1,4 @@
-import { boreLevelAt, localWeatherForces, updateLocalWeather } from "./evolving-hazards.js";
+import { SPARE_SHELTER_UNTIL, boreLevelAt, localWeatherForces, updateLocalWeather } from "./evolving-hazards.js";
 import { surveyRunout } from "./runout.js";
 import {aftershockSource, nearestVortex, quakeMotionAt, slideLane, VOLLEY_SECONDS} from "./storm-variants.js";
 import { pulseClock, severity, timeAtPressure, warpedTime } from "./pressure.js";
@@ -362,7 +362,10 @@ function lightning(game, map) {
       const roof = map.ceilingHeight
         ? map.ceilingHeight(p.x, p.z, p.y, game.destroyed)
         : map.roofHeight(p.x, p.z, game.destroyed);
-      return roof == null || p.y >= roof - .18 || !map.protectedAt("lightning", p.x, p.z, game.destroyed);
+      if (roof == null || p.y >= roof - .18) return true;
+      // Until the final stretch, any intact roof keeps the leader off you; then only a grounded one does.
+      if (P != null && P < SPARE_SHELTER_UNTIL && map.buildingAt?.(p.x, p.z, game.destroyed)) return false;
+      return !map.protectedAt("lightning", p.x, p.z, game.destroyed);
     });
     const localProps = (map.props ?? []).filter(p => p.destructible && !game.destroyed[p.id] &&
       Math.hypot(p.x - map.SPAWN.x, p.z - map.SPAWN.z) < 42);
@@ -753,8 +756,11 @@ export function weatherForces(game, map, p, wet, ground, dt, strikePulse) {
         break;
       const distance = Math.hypot(h.strike.x - p.x, h.strike.z - p.z);
       const coupling = clamp(1 - (distance / h.strike.radius) ** 2, 0, 1);
+      // Indoors under an intact roof a strike only reaches you once the round is nearly
+      // over; until then the threat is the roof being knocked off.
+      const spared = Number.isFinite(game.pressure) && game.pressure < SPARE_SHELTER_UNTIL;
       const roofAttenuation = belowRoof()
-        ? (map.buildingAt?.(p.x, p.z, game.destroyed) ? 0.42 : 0.74)
+        ? (map.buildingAt?.(p.x, p.z, game.destroyed) ? (spared ? 0 : 0.42) : 0.74)
         : 1;
       p.hp -= 86 * coupling * roofAttenuation;
       break;

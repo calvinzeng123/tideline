@@ -17,6 +17,17 @@ const empty = [];
 const period = 9;
 const lead = 3.9;
 const firstWarning = 3;
+// Cycle rounds spare a sheltered player until pressure reaches this point; then a cell
+// may come for the roof over their head.
+export const SPARE_SHELTER_UNTIL = 0.85;
+// Standing under an intact roof or upper floor of a building (same test as the room's shelter relief).
+function underIntactRoof(game, map, p) {
+  if (!map.buildingAt?.(p.x, p.z, game.destroyed)) return false;
+  const roof = map.ceilingHeight
+    ? map.ceilingHeight(p.x, p.z, p.y, game.destroyed)
+    : map.roofHeight?.(p.x, p.z, game.destroyed);
+  return roof != null && p.y < roof - 0.18;
+}
 function makeEvent(game, map, player, index, cycle, start = firstWarning + cycle * period, warn = lead) {
   const kind = game.disaster, h = game.hazard, def = localWeather[kind];
   const x = player.x, z = player.z;
@@ -40,7 +51,7 @@ function makeEvent(game, map, player, index, cycle, start = firstWarning + cycle
   const house=map.buildingAt?.(x,z,game.destroyed);
   let targetPart=null, best=Infinity;
   // In the cycle a cell only goes for the roof over your head near the end: shelter buys time.
-  const spareShelter = Number.isFinite(game.pressure) && game.pressure < 0.85;
+  const spareShelter = Number.isFinite(game.pressure) && game.pressure < SPARE_SHELTER_UNTIL;
   if (house?.parts && !spareShelter && ["hail","tornado","landslide","quake"].includes(kind)) {
     for (const part of (house.structuralParts ?? map.parts ?? [])) {
       if (part.buildingId!==house.id || game.destroyed[part.id]) continue;
@@ -91,6 +102,9 @@ function pressuredCells(game, map, h, kind, age, pressure) {
     let index = 0;
     for (const player of game.players ?? empty) {
       if (!player.alive || player.spectating || player.space==="safe" || events.length>=MAX_LOCAL_EVENTS) continue;
+      // Shelter buys time: before the final stretch no cell is aimed at someone indoors.
+      // Water still finds its way in, so a surge channel can follow a player inside.
+      if (kind!=="tsunami" && pressure<SPARE_SHELTER_UNTIL && underIntactRoof(game,map,player)) continue;
       if (events.some(e=>e.start===firstWarning+clock.last && Math.hypot(e.x-player.x,e.z-player.z)<3 && Math.abs(e.y-player.y)<2)) continue;
       events.push(makeEvent(game,map,player,index++,clock.index,firstWarning+clock.last,warn));
     }
