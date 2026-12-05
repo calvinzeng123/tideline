@@ -24,10 +24,11 @@
           <button class="nav-active" data-action="home">
             <i data-icon="grid"></i>行动大厅</button
           ><button data-action="guide"><i data-icon="book"></i>生存手册</button
-          ><button data-action="shop"><i data-icon="flag"></i>积分商店 <b id="points-badge"></b></button>
+          ><button data-action="shop"><i data-icon="flag"></i>积分商店</button>
         </nav>
         <div class="header-tools">
-          <button
+          <button class="points-chip" data-action="shop" aria-label="积分，打开积分商店"><b id="points-badge"></b></button
+          ><button
             class="icon-button audio-toggle"
             data-action="sound"
             aria-label="开启音效"
@@ -45,34 +46,50 @@
           <div class="hero-art"></div>
           <div class="hero-shade"></div>
           <div class="hero-content">
-            <div class="eyebrow">
-              <span class="slants"></span>ENDLESS DISASTER CYCLE
-            </div>
+            <div class="eyebrow"><span class="slants"></span>多人灾害生存 · 电脑和手机都能玩</div>
             <h1>TIDELINE</h1>
-            <h2>潮界<span class="title-slash"> / </span>灾变轮回</h2>
-            <p id="hero-line">
-              每回合随机一种灾害，越到最后越没有落脚的地方。撑到倒计时归零，或者成为最后一个站着的人。
-            </p>
-            <div class="hero-actions">
-              <button class="button primary" data-action="match"><i data-icon="play"></i>开始轮回</button>
-              <button class="button secondary" data-action="create"><i data-icon="users"></i>开房邀请好友</button>
-              <button class="button secondary" data-action="join"><i data-icon="enter"></i>输入房间码</button>
+            <h2>潮界<span class="title-slash"> · </span>灾变轮回</h2>
+            <p id="hero-line">每回合随机一种灾害，越往后能落脚的地方越少。撑到倒计时归零，或者成为最后一个站着的人。</p>
+            <button class="solo-link hero-replay" data-action="replay"><i data-icon="play"></i>先看一段实机回放</button>
+          </div>
+          <div class="modes" role="group" aria-label="选择玩法">
+            <div class="mode mode-main">
+              <div class="mode-text">
+                <small>在线匹配</small>
+                <strong>和其他玩家同场</strong>
+                <span>随机进入一个房间，最多 12 人一起撑到最后。</span>
+              </div>
+              <div class="mode-actions">
+                <button class="button primary" data-action="match"><i data-icon="play"></i>开始轮回</button>
+              </div>
             </div>
-            <div class="lobby-shortcuts">
-              <button class="solo-link" data-action="solo"><i data-icon="play"></i>单人练习轮回</button>
-              <button class="solo-link" data-action="shop"><i data-icon="flag"></i>换人物、买道具</button>
-              <span class="bot-stepper home-bots" data-bot-stepper></span>
+            <div class="mode">
+              <div class="mode-text">
+                <small>好友房间</small>
+                <strong>和朋友一起</strong>
+                <span>开房后把房间码发给朋友，同一 Wi-Fi 也能连。</span>
+              </div>
+              <div class="mode-actions">
+                <button class="button secondary" data-action="create"><i data-icon="users"></i>开房邀请</button>
+                <button class="button ghost" data-action="join"><i data-icon="enter"></i>输入房间码</button>
+              </div>
+            </div>
+            <div class="mode">
+              <div class="mode-text">
+                <small>单人练习</small>
+                <strong>自己先练手</strong>
+                <span>完整轮回，可以带几个电脑队友。</span>
+              </div>
+              <div class="mode-actions">
+                <span class="bot-stepper home-bots" data-bot-stepper data-bot-label="电脑队友"></span>
+                <button class="button secondary" data-action="solo"><i data-icon="play"></i>开始练习</button>
+              </div>
             </div>
           </div>
-          <div class="place">
-            <i data-icon="crosshair"></i
-            ><span>安全岛码头 <b>/</b> RESCUE HARBOR</span>
-          </div>
-          <div class="hero-ticks" aria-hidden="true"></div>
         </section>
         <section class="pressure-curve" aria-labelledby="curve-heading">
           <div class="section-head">
-            <h2 id="curve-heading"><i class="section-mark"></i>一回合怎么变难 <small>PRESSURE</small></h2>
+            <h2 id="curve-heading"><i class="section-mark"></i>一回合怎么变难</h2>
           </div>
           <ol class="curve-steps">
             <li><small>开场</small><strong>起势</strong><span>一处灾源，有时间看清地形</span></li>
@@ -83,14 +100,15 @@
         </section>
         <section class="scenarios" aria-labelledby="scenario-heading">
           <div class="section-head">
-            <h2 id="scenario-heading"><i class="section-mark"></i>轮回里会遇到 <small>18 CARDS</small></h2>
-            <span class="pool-hint">点开查看躲法和单项练习</span>
+            <h2 id="scenario-heading"><i class="section-mark"></i>轮回里会遇到</h2>
+            <span class="pool-hint">点卡片看躲法，还能单独练习</span>
           </div>
-          <div class="pool" id="pool"></div>
+          <div class="pool-tabs" id="pool-tabs" role="tablist" aria-label="灾害分类"></div>
+          <div class="pool" id="pool" role="tabpanel"></div>
         </section>
         <footer>
-          <span><i data-icon="network"></i>每个房间最多 12 人同场</span><button class="solo-link footer-link" data-action="replay"><i data-icon="play"></i>实机破坏回放</button
-          ><span>TIDELINE<span class="footer-divider">/</span>V13.0</span>
+          <span>潮界 TIDELINE<span class="footer-divider">/</span>V13.0</span>
+          <span>每个房间最多 12 人同场</span>
         </footer>
       </main>
       <main id="game" hidden>

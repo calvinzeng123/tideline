@@ -150,15 +150,15 @@ function savedBots() {
   const n = Number(read("botCount", read("bots", "off") === "on" ? "3" : "0"));
   return Math.max(0, Math.min(BOT_MAX, Number.isFinite(n) ? n : 0));
 }
-const stepperHtml = (n, scope = "") =>
-  '<span class="bot-label">BOT</span><button type="button" data-action="bots-less" data-scope="' + scope + '" aria-label="少一个 BOT">−</button><b>' + n +
+const stepperHtml = (n, scope = "", label = "BOT") =>
+  '<span class="bot-label">' + label + '</span><button type="button" data-action="bots-less" data-scope="' + scope + '" aria-label="少一个 BOT">−</button><b>' + n +
   '</b><button type="button" data-action="bots-more" data-scope="' + scope + '" aria-label="多一个 BOT">+</button>';
 function renderSteppers() {
-  for (const el of document.querySelectorAll("[data-bot-stepper]:not([data-bot-stepper=room])")) el.innerHTML = stepperHtml(savedBots());
+  for (const el of document.querySelectorAll("[data-bot-stepper]:not([data-bot-stepper=room])")) el.innerHTML = stepperHtml(savedBots(), "", el.dataset.botLabel);
 }
 const botOption = () => '<span class="bot-stepper bot-option" data-bot-stepper>' + stepperHtml(savedBots()) + "</span>";
 renderSteppers();
-const collapseEntry = {id:FAULT_COLLAPSE,title:"地块塌陷",english:"FAULT COLLAPSE",icon:"quake",tip:"脚下变虚或小地图闪烁时，跳到相邻的实地。最后留下的位置逐步揭晓。"};
+const collapseEntry = {id:FAULT_COLLAPSE,title:"地块塌陷",english:"FAULT COLLAPSE",icon:"quake",action:"脚下变虚就跳到相邻的实地",tip:"脚下变虚或小地图闪烁时，跳到相邻的实地。最后留下的位置逐步揭晓。"};
 let selectedGame = CABIN_ID;
 function showPlaylists(selection=selectedGame) {
   selectedGame=selection;
@@ -206,32 +206,36 @@ function showDisasterEntry(id, preferredForm = "variant") {
     "guide",
   );
 }
-// The cycle's card pool, grouped for the lobby. Each card opens its guide and single practice.
+// The cycle's card pool, grouped for the lobby: one group at a time behind tabs.
+// Each card opens its guide and single practice.
+const entry = (s, open, art = s.id) => ({ id: s.id, title: s.title, icon: s.icon, art, line: s.action, open });
 const poolGroups = [
-  { title: "自然灾害", english: "NATURE", items: scenarios.map((s) => ({ id: s.id, title: s.title, icon: s.icon, art: s.id, open: "scenario" })) },
-  { title: "机翼机关", english: "FLIGHT DECK", items: FLIGHT_CHALLENGES.map((s) => ({ id: s.id, title: s.title, icon: s.icon, art: s.id, open: "mission" })) },
-  { title: "解体与塌陷", english: "BREAKUP", items: [
-    { id: CABIN_ID, title: CABIN_CHALLENGE.title, icon: CABIN_CHALLENGE.icon, art: CABIN_ID, open: "mission" },
-    { id: SUBWAY_ID, title: "地铁脱轨", icon: CABIN_CHALLENGE.icon, art: CABIN_ID, open: "mission" },
-    { id: FAULT_COLLAPSE, title: collapseEntry.title, icon: "quake", art: "quake", open: "collapse" },
+  { title: "自然灾害", items: scenarios.map((s) => entry(s, "scenario")) },
+  { title: "机翼机关", items: FLIGHT_CHALLENGES.map((s) => entry(s, "mission")) },
+  { title: "解体与塌陷", items: [
+    entry(CABIN_CHALLENGE, "mission"),
+    entry(scenarioById[SUBWAY_ID], "mission", CABIN_ID),
+    { ...entry(collapseEntry, "collapse", "quake"), icon: "quake" },
   ] },
 ];
-$("#pool").innerHTML = poolGroups
-  .map(
-    (group) =>
-      '<div class="pool-group"><div class="pool-title"><strong>' + group.title + "</strong><small>" + group.english +
-      " · " + group.items.length + "</small></div><div class=\"pool-items\">" +
-      group.items
-        .map(
-          (item) =>
-            '<button class="pool-item" data-pool="' + item.open + '" data-id="' + item.id + '" aria-label="查看' + item.title +
-            '的躲法"><span class="pool-photo" style="background-image:url(/art/' + item.art + '.webp)"></span>' +
-            icon(item.icon) + "<span>" + item.title + "</span></button>",
-        )
-        .join("") +
-      "</div></div>",
-  )
-  .join("");
+let poolTab = 0;
+function renderPool() {
+  $("#pool-tabs").innerHTML = poolGroups.map((group, i) =>
+    '<button role="tab" data-pool-tab="' + i + '" aria-selected="' + (i === poolTab) + '">' + group.title +
+    "<small>" + group.items.length + "</small></button>").join("");
+  $("#pool").innerHTML = poolGroups[poolTab].items.map((item) =>
+    '<button class="pool-item" data-pool="' + item.open + '" data-id="' + item.id + '" aria-label="查看' + item.title + '的躲法">' +
+    '<span class="pool-photo" style="background-image:url(/art/' + item.art + '.webp)"></span>' +
+    '<span class="pool-body"><span class="pool-name">' + icon(item.icon) + item.title + "</span>" +
+    '<span class="pool-line">' + item.line + "</span></span></button>").join("");
+}
+renderPool();
+$("#pool-tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-pool-tab]");
+  if (!tab) return;
+  poolTab = Number(tab.dataset.poolTab);
+  renderPool();
+});
 drawIcons();
 updateSoundButton();
 updatePointsBadge();
