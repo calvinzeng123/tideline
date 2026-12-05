@@ -2464,3 +2464,41 @@ dialog p.setup-note {
 .bot-stepper b { min-width: 1.6em; text-align: center; color: var(--lime); font-size: 15px; }
 #dock-bots { margin: 4px 0 8px; }
 #dock-bots[hidden] { display: none; }
+/* The header must never be wider than the screen (iPhone Duo open in portrait is 626px,
+   the oldest iPhone SE 320px): drop the wordmark and the lobby tab before anything spills. */
+@media (max-width: 760px) {
+  .brand strong,
+  .topbar nav button:first-child,
+  .topbar nav svg {
+    display: none;
+  }
+  .topbar nav {
+    margin-left: auto;
+  }
+  .header-tools {
+    margin-left: 0;
+  }
+}
+@media (max-width: 380px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 12px;
+  }
+  .topbar nav {
+    gap: 10px;
+  }
+  .topbar nav button {
+    font-size: 12px;
+  }
+  .points-chip {
+    padding: 0 7px;
+    margin-right: 0;
+    font-size: 12px;
+  }
+}
+@media (max-width: 340px) {
+  /* The points chip opens the shop too. */
+  .topbar nav button[data-action="shop"] {
+    display: none;
+  }
+}
