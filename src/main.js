@@ -1,4 +1,4 @@
-import { flightTime, pressureLabel } from "./pressure.js";
+import { crosswindAhead, deckCrosswind, flightTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
 import { createSelfPredictor } from "./predict.js";
 const predictor = createSelfPredictor();
@@ -9,7 +9,7 @@ import { shopHtml, shopAction, currentLoadout } from "./shop.js";
 import { spendItem } from "./wallet.js";
 import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_DOORS, GRIP_SECONDS, cabinSection, cabinAirflow, cabinHandleAt, cabinPose } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
-import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame } from "./flight.js";
+import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame, windSide } from "./flight.js";
 import {HAZARD_VARIANTS} from "./disasters.js";
 import {FAULT_COLLAPSE, practiceFields} from "./practice-fields.js";
 import "./style.css";
@@ -931,12 +931,19 @@ function clearFieldDisplay() {
   $("#crew-signal").hidden = true;
   $("#hazard-lens").style.opacity = "0";
 }
-function announceDisaster(scene) {
-  const s = scenarioById[scene.disaster];
-  if (!s) return;
-  $("#reveal-title").textContent =
-    [hazardTitle(scene.disaster, scene.hazard, scene.collapse), hazardTitle(scene.secondaryDisaster, scene.secondaryHazard)].filter(Boolean).join(" ＋ ");
-  $("#reveal-icon").innerHTML = icon(s.icon);
+// Once per round and stage: a banner and a tone for the deck's closing crosswind.
+let crosswindShown = "";
+function crosswindNotice(local, stage, title, kicker) {
+  const key = [local.seed, local.round, local.flight, stage].join("/");
+  if (crosswindShown === key) return;
+  crosswindShown = key;
+  showReveal(title, icon("tornado"), kicker);
+  cue(stage === "gale" ? "impact" : "scan");
+}
+function showReveal(title, iconHtml, kicker = "灾情确认") {
+  $("#reveal-title").textContent = title;
+  $("#reveal-icon").innerHTML = iconHtml;
+  $("#reveal-banner small").textContent = kicker;
   const banner = $("#reveal-banner");
   banner.hidden = false;
   if (!input.view.reducedMotion)
@@ -949,6 +956,14 @@ function announceDisaster(scene) {
     );
   clearTimeout(revealTimer);
   revealTimer = setTimeout(() => (banner.hidden = true), 3400);
+}
+function announceDisaster(scene) {
+  const s = scenarioById[scene.disaster];
+  if (!s) return;
+  showReveal(
+    [hazardTitle(scene.disaster, scene.hazard, scene.collapse), hazardTitle(scene.secondaryDisaster, scene.secondaryHazard)].filter(Boolean).join(" ＋ "),
+    icon(s.icon),
+  );
 }
 function updateInteraction(map, me, local) {
   const button = $("#door-action");
@@ -1290,9 +1305,27 @@ function updateHUD() {
     const deck = flightFrame(local.flight,local.seed,phase==="impact"?flightTime(local,local.elapsed):-1);
     objective=deck.cue || scenario.action;
     detail=phase==="warning" ? "甲板启动倒计时　"+time+" s" : scenario.action;
+    // The rotation's closing crosswind, on any deck without its own wind: warn ahead, then steer.
+    const gale = !deck.wind && deckCrosswind(local, local.elapsed, local.remaining);
+    const galeAhead = !deck.wind && crosswindAhead(local, local.elapsed, local.remaining);
+    if (gale) {
+      detail = objective;
+      objective = gale.turnIn < 1.2
+        ? "风向马上转往" + windSide(gale.next.dx, gale.next.dz) + "，提前往" + windSide(-gale.next.dx, -gale.next.dz) + "一侧压"
+        : "横风正把人吹向" + windSide(gale.dx, gale.dz) + "！往" + windSide(-gale.dx, -gale.dz) + "顶风走，别靠近边缘";
+      distance = gale.turnIn.toFixed(1) + " s";
+      urgent = true;
+      crosswindNotice(local, "gale", "全甲板横风", "横风来袭");
+    } else if (galeAhead) {
+      detail = objective;
+      objective = "横风即将吹向" + windSide(galeAhead.dx, galeAhead.dz) + "：先回机身中线，往" + windSide(-galeAhead.dx, -galeAhead.dz) + "一侧靠";
+      distance = galeAhead.in.toFixed(1) + " s";
+      urgent = true;
+      crosswindNotice(local, "ahead", "最后 10 秒起横风", "横风预警");
+    }
     if(detail===objective) detail="";
     if (phase==="impact" && me.hitAt!=null && local.elapsed-me.hitAt<.7) {
-      objective="被击飞！空中转向，寻找机翼落点"; urgent=true;
+      objective="被击飞！空中转向，寻找机翼落点"; distance=""; urgent=true;
     }
     objectiveIcon=scenario.icon;
   } else if (scenario && (phase === "impact" || phase === "warning")) {
@@ -1416,7 +1449,7 @@ function updateHUD() {
   }
   if(isCabinRide(local.flight)) cabinSound(local,me,input.view.yaw,!watching && !input.view.reducedMotion);
   if(local.flight) deckSound(local,me,!watching && !input.view.reducedMotion);
-  weatherSound(isCabinRide(local.flight) && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t,local.cabin.kind).ax)/12 + (local.cabin.open||[]).length*.08) : local.flight==="flight-gust" && phase==="impact" ? (flightFrame(local.flight,local.seed,flightTime(local,local.elapsed)).wind?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
+  weatherSound(isCabinRide(local.flight) && local.cabin ? Math.min(1,Math.abs(cabinPose(local.seed,local.cabin.t,local.cabin.kind).ax)/12 + (local.cabin.open||[]).length*.08) : local.flight && phase==="impact" ? ((flightFrame(local.flight,local.seed,flightTime(local,local.elapsed)).wind ?? deckCrosswind(local,local.elapsed,local.remaining))?.acceleration || 0)/16 : fromTower ? 0 : state.hazard.intensity);
   coastalSound(local, me, map, input.view.yaw, $("#hazard-lens"), !input.view.reducedMotion);
   if (plan)
     groundSound(

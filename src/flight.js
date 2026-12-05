@@ -178,13 +178,15 @@ function gates(f) {
   }
   stripe(f,"doorway",gap,z+s*1.15,half*2,.84,0,1,"mint");
 }
+// Where a wind blowing along (dx, dz) carries you, in the deck's own words.
+export const windSide=(dx,dz)=>Math.abs(dx)>.5?(dx>0?"右翼":"左翼"):(dz>0?"机尾":"机头");
 const functions = {ball:balls,gust,hammer:hammers,sweeper,press:presses,piston:pistons,shock,cargo,gate:gates};
 export function flightFrame(id,seed,seconds) {
   const f={id,seed:seed>>>0,time:Number.isFinite(seconds)?seconds:0,bodies:[],warnings:[],wind:null};
   const fn=isFlightChallenge(id)?functions[id.slice(7)]:null;
   if(fn) fn(f);
   if(id==="flight-gust"){
-    const dir=Math.abs(f.wind.dx)>.5?(f.wind.dx>0?"右翼":"左翼"):(f.wind.dz>0?"机尾":"机头");
+    const dir=windSide(f.wind.dx,f.wind.dz);
     f.cue=(f.wind.acceleration<3?"风向将转往":"阵风正在推向")+dir+"，迎风换位";
   } else if(id==="flight-ball"){
     f.cue=f.bodies[0].alongX?"巨球横过双翼，沿机身让开球路":"巨球纵穿机背，侧移至机翼";

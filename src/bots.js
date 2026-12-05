@@ -1,4 +1,4 @@
-import { flightTime } from "./pressure.js";
+import { deckCrosswind, flightTime } from "./pressure.js";
 // Local crew members use the same input map, doors and player capsules as a human.
 import { addPlayer, removePlayer, operateDoor, toggleCabinHold, STEP, MAX_PLAYERS } from "./sim.js";
 import { obstaclePresent } from "./structures.js";
@@ -148,7 +148,11 @@ const flightPatrol = [
 const arrivalTimes = [.19, .39, .61, .83, 1.05, 1.28];
 function flightInput(game, p, memory) {
   const sec = game.phase === "impact" ? game.elapsed : -game.remaining;
-  const frames = arrivalTimes.map(t => flightFrame(game.flight, game.seed, flightTime(game, sec + t)));
+  const frames = arrivalTimes.map(t => {
+    const frame = flightFrame(game.flight, game.seed, flightTime(game, sec + t));
+    if (!frame.wind) frame.wind = deckCrosswind(game, sec + t, game.remaining - t);
+    return frame;
+  });
   let goal = flightPatrol[memory.patrol % flightPatrol.length];
   if (distance(p, goal) < 4.1) goal = flightPatrol[++memory.patrol % flightPatrol.length];
   const {wind, warnings} = frames[0];

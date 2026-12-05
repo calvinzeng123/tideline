@@ -20,7 +20,7 @@ import { planCampaign, assignCompanions } from "./campaign.js";
 import { collidePlayer, stepDebris } from "./debris.js";
 import { obstaclePresent, stepDamage, stepFoundations } from "./structures.js";
 import { makeCargo, stepCargo, contactCargo } from "./salvage.js";
-import { cycleWarning, flightRate, flightTime, machineTime, pressureAt, roundBase, tempo, warpedTime, FINAL_SECONDS } from "./pressure.js";
+import { cycleWarning, deckCrosswind, flightRate, flightTime, machineTime, pressureAt, roundBase, tempo, warpedTime } from "./pressure.js";
 import { drawCycleStage, newCycleDeck } from "./cycle-deck.js";
 import { SUITABLE_THEMES } from "./campaign.js";
 import { stepMapPressure } from "./map-pressure.js";
@@ -1108,12 +1108,7 @@ function pressuredFlightFrame(game) {
     b.vy *= rate;
     b.vz *= rate;
   }
-  if (!frame.wind && game.remaining <= FINAL_SECONDS) {
-    const turn = Math.floor(game.elapsed / 3.5) + (game.seed % 4);
-    const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-    const [dx, dz] = dirs[turn % 4];
-    frame.wind = { dx, dz, acceleration: 7.5, warning: 0, key: "final-" + turn };
-  }
+  if (!frame.wind) frame.wind = deckCrosswind(game, game.elapsed, game.remaining);
   return frame;
 }
 

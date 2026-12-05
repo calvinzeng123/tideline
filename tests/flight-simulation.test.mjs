@@ -68,3 +68,27 @@ test("a real contact accelerates a stationary responder off the deck and other c
   assert.equal(snapshot.players.find(q=>q.id==="g").elimination.cause,"overboard");
   assert.equal(snapshot.collapse,null);
 });
+test("the closing crosswind of a rotation round is announced ahead, and blows the way the warning said",async()=>{
+  const {deckCrosswind,crosswindAhead,CROSSWIND_LEAD}=await import("../src/pressure.js");
+  const {stackCycleDeck}=await import("../src/sim.js");
+  for(const {id} of FLIGHT_CHALLENGES.filter(s=>s.id!=="flight-gust")){
+    const g=newGame("",41),p=addPlayer(g,"p","P");
+    stackCycleDeck(g,[id]);startRound(g,"p");
+    for(let i=0;i<60*200&&g.phase!=="impact";i++)stepGame(g,new Map());
+    assert.equal(g.phase,"impact");
+    // Nothing before the lead-in; a countdown and a heading during it.
+    assert.equal(crosswindAhead(g,g.duration-15,15),null);
+    const ahead=crosswindAhead(g,g.duration-13,13);
+    assert.ok(ahead && Math.abs(ahead.in-3)<1e-9 && CROSSWIND_LEAD>=3,id);
+    assert.equal(deckCrosswind(g,g.duration-13,13),null);
+    g.elapsed=g.duration-10.02;g.remaining=10.02;
+    Object.assign(p,{x:0,z:0,vx:0,vz:0,driftX:0,driftZ:0,hitAt:null});
+    for(let i=0;i<20;i++)stepGame(g,new Map());
+    const gale=deckCrosswind(g,g.elapsed,g.remaining);
+    assert.deepEqual([gale.dx,gale.dz],[ahead.dx,ahead.dz],id);
+    // The room pushes the player exactly that way (unless a machine on this random deck struck first).
+    if(p.hitAt==null)
+      assert.ok(p.driftX*gale.dx+p.driftZ*gale.dz>1.5 && Math.abs(p.driftX*gale.dz-p.driftZ*gale.dx)<1e-9,id);
+    assert.ok(gale.turnIn>0 && gale.turnIn<=3.5 && Math.hypot(gale.next.dx,gale.next.dz)===1);
+  }
+});

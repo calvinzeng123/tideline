@@ -88,3 +88,28 @@ export function flightTime(state, elapsed) {
   const into = Math.min(FINAL_SECONDS, Math.max(0, elapsed - (state.duration - FINAL_SECONDS)));
   return base + (SURGE * FINAL_SECONDS * (into / FINAL_SECONDS) ** (SURGE_CURVE + 1)) / (SURGE_CURVE + 1);
 }
+
+// Rotation rounds close every flight deck with a crosswind over its last FINAL_SECONDS,
+// turning a quarter every CROSSWIND_TURN seconds. The room pushes players with it; the
+// views read the same rule to warn, draw and sound it. `remaining` is the round's time left.
+export const CROSSWIND_TURN = 3.5;
+export const CROSSWIND_LEAD = 4;
+const CROSSWIND_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+function crosswindAt(seed, turn) {
+  const [dx, dz] = CROSSWIND_DIRS[(turn + (seed % 4)) % 4];
+  return { dx, dz };
+}
+export function deckCrosswind(state, elapsed, remaining) {
+  if (!state?.cycle || state.phase !== "impact" || !(remaining <= FINAL_SECONDS)) return null;
+  const turn = Math.floor(elapsed / CROSSWIND_TURN);
+  const { dx, dz } = crosswindAt(state.seed, turn);
+  return { dx, dz, acceleration: 7.5, warning: 0, key: "final-" + (turn + (state.seed % 4)),
+    turnIn: CROSSWIND_TURN * (turn + 1) - elapsed, next: crosswindAt(state.seed, turn + 1) };
+}
+// Before it starts: seconds until the crosswind and the way it will first blow.
+export function crosswindAhead(state, elapsed, remaining) {
+  if (!state?.cycle || state.phase !== "impact" || !(remaining > FINAL_SECONDS) || remaining > FINAL_SECONDS + CROSSWIND_LEAD)
+    return null;
+  const start = elapsed + remaining - FINAL_SECONDS;
+  return { in: remaining - FINAL_SECONDS, ...crosswindAt(state.seed, Math.floor(start / CROSSWIND_TURN)) };
+}

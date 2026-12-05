@@ -1,4 +1,4 @@
-import { flightTime } from "./pressure.js";
+import { deckCrosswind, flightTime } from "./pressure.js";
 import { createEvolvingView } from "./evolving-view.js";
 import { CABIN_ID,SUBWAY_ID,isCabinRide,CABIN_LENGTH,CABIN_WIDTH,CABIN_Y,CABIN_PARTITIONS,PARTITION_GAP,PARTITION_DEPTH,cabinFloorAt,cabinPose,cabinWalkHeight } from "./cabin.js";
 import {createCabinView} from "./cabin-view.js";
@@ -734,7 +734,12 @@ function createAirWorld(canvas, seed, quality, flight) {
     const cabin=state.cabin;
     const cabinTime=(cabin?.t ?? 0) + (state.phase==="impact" || state.phase==="warning" ? sinceSnapshot : 0);
     if (inCabin) plane.update(cabin,cabinTime,clock);
-    else plane.update(flightFrame(state.flight,seed,flightTime(state,t)),clock);
+    else {
+      const frame=flightFrame(state.flight,seed,flightTime(state,t));
+      // The closing crosswind of a rotation round blows the same streamers as the gust deck.
+      if(!frame.wind && t>=0) frame.wind=deckCrosswind(state,t,state.duration-t);
+      plane.update(frame,clock);
+    }
     const players=state.players.filter(p=>p.space==="field" && !p.spectating);
     const gone=inCabin ? (x,z)=>!Number.isFinite(cabinFloorAt(cabin,x,z)) : ()=>false;
     actors.update(dt,state,view,players,gone,clock,items.dress);
