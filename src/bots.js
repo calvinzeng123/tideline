@@ -8,7 +8,7 @@ import { flightDeckHeight, flightFrame, flightContact } from "./flight.js";
 import { CABIN_ID, isCabinRide } from "./cabin.js";
 import { cabinBotInput } from "./cabin-bot.js";
 import { localThreatAt } from "./evolving-hazards.js";
-import { courseContact, courseFloor, courseFrame, courseLayout } from "./course.js";
+import { courseContact, courseFloor, courseFrame, courseLayout, WALL_ID, LAST_ID, wallAt, WALL_DEPTH, RINGS, TILE_WARN, sweepAngle } from "./course.js";
 
 const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔", "BOT · 浪花", "BOT · 礁石", "BOT · 海鸥", "BOT · 锚链", "BOT · 潮声", "BOT · 星港", "BOT · 渔火", "BOT · 风帆"];
 // A room always keeps one seat for a person.
@@ -210,9 +210,81 @@ function flightInput(game, p, memory) {
 // and pick the heading, pace and jump that keeps feet on stone and the body out of the machines.
 const SUB = 0.05, SAMPLES = 24, CHECKS = new Map([[4, 0], [8, 1], [13, 2], [18, 3], [23, 4]]);
 const paces = [[6.2, true, 1], [4.5, false, 1], [3, false, 0.67]];
+const toward = (p, goal, slack = 0.25, sprint = true) => {
+  const d = distance(p, goal);
+  return d < slack ? WAIT : { x: (goal.x - p.x) / d, z: (goal.z - p.z) / d, jump: false, sprint: sprint && d > 1.2 };
+};
+// Hole in the wall: pick a hole of the coming wall, stand in line with it, jump for a window.
+// Each bot misreads a wall now and then, more often as the walls speed up.
+function wallBotInput(game, p, memory) {
+  const c = game.course, L = courseLayout(c.id);
+  const coming = (c.plan?.waves ?? []).map((w) => ({ w, z: wallAt(w, c.t) }))
+    .find(({ w, z }) => (z == null ? w.at > c.t : z + WALL_DEPTH / 2 < p.z + 0.3));
+  if (!coming) return toward(p, { x: 0, z: 2 });
+  const { w } = coming, z = coming.z ?? -36;
+  if (memory.wave !== w.n) {
+    memory.wave = w.n;
+    const pick = w.holes.reduce((a, h) => (Math.abs(h.x - p.x) < Math.abs(a.x - p.x) ? h : a), w.holes[0]);
+    // A slip: the bot freezes where it stands, or forgets to jump.
+    memory.slip = Math.random() < 0.03 + w.n * 0.018 ? (Math.random() < 0.5 ? "freeze" : "nojump") : null;
+    memory.hole = pick;
+    memory.offset = (Math.random() - 0.5) * 0.3;
+  }
+  const h = memory.hole;
+  const gap = p.z - 0.36 - (z + WALL_DEPTH / 2), eta = gap / w.speed;
+  if (memory.slip === "freeze" && eta < 2.5) return WAIT;
+  const goal = { x: h.x + memory.offset, z: 2.2 };
+  const move = toward(p, goal, 0.12, Math.abs(p.x - goal.x) > 1.2);
+  if (Math.abs(p.x - goal.x) < 0.25) { move.x *= 0.3; move.z *= 0.3; }
+  if (h.kind === "window" && memory.slip !== "nojump" && p.grounded && eta > 0 && eta < 0.36) move.jump = true;
+  return move;
+}
+// Last stand: keep to tiles that are not about to fall, nearer the middle; hop the sweeper;
+// shove a rival who is closer to the edge.
+function lastBotInput(game, p, memory) {
+  const c = game.course, L = courseLayout(c.id), t = c.t, drops = c.plan?.drops ?? [];
+  const safe = (x, z, ahead) => {
+    const r = Math.hypot(x, z);
+    if (r > L.radius - 0.5) return false;
+    const ring = RINGS.findIndex(([r0, r1]) => r >= r0 && r < r1);
+    if (ring <= 0) return true;
+    const n = RINGS[ring][2], first = RINGS.slice(0, ring).reduce((s, q) => s + q[2], 0);
+    const at = drops[first + Math.min(n - 1, Math.floor(((Math.atan2(z, x) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2 / n)))];
+    return at == null || at - TILE_WARN - ahead > t;
+  };
+  memory.home ??= { a: p.slot * 2.1, r: 1.2 + (p.slot % 3) * 0.6 };
+  let goal = null;
+  for (const r of [7.8, 5, 2.2, 0.9]) {
+    const x = Math.cos(memory.home.a) * r, z = Math.sin(memory.home.a) * r;
+    if (safe(x, z, 4)) { goal = { x, z }; break; }
+  }
+  if (!goal) goal = { x: 0, z: 0 };
+  if (!safe(p.x, p.z, 0.6)) goal = { x: p.x * 0.3, z: p.z * 0.3 };
+  const move = toward(p, goal, 0.4);
+  // The sweeper: jump when the bar is about to pass under.
+  const a = sweepAngle(c.plan, t + 0.28);
+  if (a != null && p.grounded) {
+    const r = Math.hypot(p.x, p.z), off = Math.abs(p.x * Math.sin(a) - p.z * Math.cos(a));
+    if (r < RINGS[2][1] + 0.4 && off < 0.75) move.jump = true;
+  }
+  // A rival in reach, nearer the edge than us: shove.
+  if (game.phase === "impact" && memory.clock - (memory.shoved ?? -9) > 1.2) {
+    const rival = game.players.find((q) => q !== p && c.runners[q.id] && !c.runners[q.id].out && q.space === "field" &&
+      distance(p, q) < 1.6 && Math.hypot(q.x, q.z) > Math.hypot(p.x, p.z) - 0.3);
+    if (rival && Math.random() < 0.55) {
+      memory.shoved = memory.clock;
+      const d = distance(p, rival);
+      return { x: (rival.x - p.x) / d * 0.4, z: (rival.z - p.z) / d * 0.4, jump: false, sprint: false, use: true };
+    }
+  }
+  return move;
+}
 function courseInput(game, p, memory) {
   const c = game.course, L = courseLayout(c.id), rec = c.runners[p.id];
   if (!rec || rec.out || rec.finishedAt != null && c.id !== "course-castle") return WAIT;
+  if (c.id === WALL_ID) return game.phase === "impact" ? wallBotInput(game, p, memory) : toward(p, { x: ((p.slot % 4) - 1.5) * 2.4, z: 2 + Math.floor(p.slot / 4) });
+  if (c.id === LAST_ID) return game.phase === "impact" ? lastBotInput(game, p, memory)
+    : toward(p, { x: Math.cos(p.slot * 2.1) * 6, z: Math.sin(p.slot * 2.1) * 6 });
   if (game.phase !== "impact") {
     const goal = { x: ((p.slot % 4) - 1.5) * 1.6, z: L.gateZ + 1 + Math.floor(p.slot / 4) * 1.2 };
     const d = distance(p, goal);

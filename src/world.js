@@ -194,7 +194,7 @@ function createActors(scene, camera, map, canvas) {
         support: (x, z, y) => gone(x, z) ? -Infinity : insideCabin ? cabinWalkHeight(state.cabin, x, z, y) : map.walkHeight(x, z, y, state.destroyed),
       });
       decorate?.(a, p);
-      a.label.visible = p.id !== selfId;
+      a.label.visible = p.id !== selfId && !(import.meta.env.MODE === "shots" && window.__hideLabels);
       if (a.label.visible) {
         const compact = canvasW <= 600 || canvasH <= 500;
         const aspect = a.label.userData.aspect;
@@ -827,7 +827,7 @@ function createCourseWorld(canvas, seed, quality, id) {
     else sinceSample = Math.min(0.075, sinceSample + dt);
     const t = (state.course?.t ?? 0) + sinceSample;
     const frame = courseFrame(id, state.course, t);
-    view3d.update(frame, state, clock);
+    view3d.update(frame, state, clock, camera);
     const players = state.players.filter((p) => p.space === "field" && !p.spectating);
     actors.update(dt, state, view, players, () => false, clock, items.dress);
     items.update(state, dt);

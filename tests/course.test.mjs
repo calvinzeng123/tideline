@@ -149,3 +149,77 @@ test("walls stop runners and a lone castle runner gets a castle that plays itsel
   for (let i = 0; i < 20 / STEP; i++) stepGame(g, new Map([["p", { x: 0, z: 0 }]]));
   assert.ok(g.course.traps.length > 0, "the castle builds its own traps");
 });
+
+import { WALL_ID, LAST_ID, WAVES, wallAt, wallPieces, wallPush, tileGone, RINGS, STAGE_BACK } from "../src/course.js";
+
+test("hole in the wall: a wall carries a misplaced player off the stage, a door hole lets one through", () => {
+  const g = newGame("ABCDEF", 41);
+  for (const n of ["a", "b"]) addPlayer(g, n, n.toUpperCase());
+  assert.ok(setOpeningField(g, "a", WALL_ID));
+  assert.ok(startRound(g, "a"));
+  next(g);
+  const c = g.course, L = courseLayout(WALL_ID);
+  assert.equal(c.plan.waves.length, WAVES);
+  assert.equal(c.warden, null);
+  next(g);
+  assert.equal(g.phase, "impact");
+  const w = c.plan.waves[0], door = w.holes.find((h) => h.kind === "door");
+  assert.ok(door, "the first walls have doors");
+  const [a, b] = ["a", "b"].map((id) => g.players.find((p) => p.id === id));
+  // a stands in the door's line, b squarely in front of solid wall.
+  const solid = wallPieces(w).find((q) => q.y0 < 0 && q.x1 - q.x0 > 2);
+  for (let i = 0; i < 40 / STEP && ((c.wave || 0) < 1 || !c.runners.b.out); i++) {
+    for (const [p, x] of [[a, door.x], [b, (solid.x0 + solid.x1) / 2]]) if (!c.runners[p.id].out) Object.assign(p, { x, vx: 0, driftX: 0 });
+    stepGame(g, idle);
+  }
+  assert.equal(c.wave, 1);
+  assert.equal(c.runners.a.out, false);
+  assert.equal(c.runners.a.cp, 1);
+  assert.equal(c.runners.b.out, true, "pushed into the sea");
+  assert.equal(b.elimination?.cause, "course-splash");
+  for (let i = 0; i < 4 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
+  assert.equal(g.phase, "intermission", "one left standing ends it");
+  assert.equal(g.lastOutcome.course.verdict, "survive");
+  assert.deepEqual(g.lastOutcome.survivors, ["a"]);
+});
+
+test("a window hole needs a jump; jumping into a door hits its lintel", () => {
+  const L = courseLayout(WALL_ID), course = { plan: { waves: [{ n: 1, at: 0, speed: 4, holes: [{ x: -3, w: 1.8, kind: "window" }, { x: 3, w: 1.8, kind: "door" }] }] } };
+  const z = wallAt(course.plan.waves[0], 9);
+  const at = (x, y) => ({ x, y: L.floorY + y, z: z + 0.1 });
+  for (const [p, pushed] of [[at(-3, 0), true], [at(-3, 1.2), false], [at(3, 0), false], [at(3, 1.2), true], [at(0, 0), true]])
+    assert.equal(wallPush(course, L, 9, p), pushed, JSON.stringify(p));
+  assert.equal(wallAt(course.plan.waves[0], 100), null);
+});
+
+test("last stand: rings fall from the outside in, the centre stays, and Q shoves a rival", async () => {
+  const g = newGame("", 7), a = addPlayer(g, "p", "P"), b = addPlayer(g, "q", "Q");
+  assert.ok(startFieldPractice(g, "p", LAST_ID));
+  const c = g.course, L = courseLayout(LAST_ID);
+  const drops = c.plan.drops;
+  const ringOf = (i) => L.tiles[i].ring;
+  const byRing = [1, 2, 3].map((r) => drops.filter((_, i) => ringOf(i) === r));
+  assert.equal(drops[0], null, "the centre never falls");
+  assert.ok(Math.max(...byRing[2]) < Math.min(...byRing[1]) && Math.max(...byRing[1]) < Math.min(...byRing[0]));
+  assert.equal(tileGone(c, L, 0, 10, 0), false);
+  assert.equal(tileGone(c, L, 1e4, 10, 0), true);
+  assert.equal(tileGone(c, L, 1e4, 1, 1), false);
+  next(g);
+  assert.equal(g.phase, "impact");
+  Object.assign(a, { x: 0, z: 0, y: L.floorY, yaw: 0, vx: 0, vz: 0, grounded: true });
+  Object.assign(b, { x: 0, z: 1.2, y: L.floorY, vx: 0, vz: 0, grounded: true, driftX: 0, driftZ: 0 });
+  stepGame(g, new Map([["p", { x: 0, z: 0, use: true }]]));
+  assert.ok(b.driftZ > 5 && !b.grounded, "shoved away");
+  const again = { x: 0, z: 1, use: true };
+  stepGame(g, new Map([["p", again]]));
+  assert.equal(c.events.filter((e) => e.kind === "shove").length, 1, "a second shove waits for the cooldown");
+  // Standing on an outer tile when it falls is the end.
+  Object.assign(b, { x: 10.4, z: 0, y: L.floorY, vx: 0, vz: 0, driftX: 0, driftZ: 0, grounded: true, stun: 0 });
+  c.t = 1e3;
+  for (let i = 0; i < 3 / STEP && !c.runners.q.out; i++) stepGame(g, idle);
+  assert.equal(c.runners.q.out, true);
+  for (let i = 0; i < 4 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
+  assert.equal(g.phase, "intermission");
+  assert.deepEqual(g.lastOutcome.survivors, ["p"]);
+  void RINGS; void STAGE_BACK;
+});

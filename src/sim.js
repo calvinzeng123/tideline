@@ -5,7 +5,7 @@ import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flight
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
 import {
   DISASTERS,
   G,
@@ -1222,6 +1222,8 @@ export function stepGame(game, inputs, dt = STEP) {
     if (game.course) {
       // The warden stays on the tower; runners lose a life instead of the round.
       if (game.course.warden === p.id) { p.vx = p.vy = p.vz = 0; continue; }
+      const input = inputs.get(p.id);
+      if (game.course.id === LAST_ID && input?.use) { input.use = false; courseShove(game, p, input); }
       courseAfterMove(game, p, movePlayer(game, p, inputs.get(p.id), dt, false, null, false, machinery));
       continue;
     }
@@ -1350,7 +1352,8 @@ function arriveCourse(game, id) {
   resetItems(game);
   const c = game.course, L = courseLayout(id);
   for (const p of game.players)
-    c.runners[p.id] = { cp: 0, lives: id === CASTLE_ID ? 3 : 0, finishedAt: null, falls: 0, out: false, best: p.z };
+    c.runners[p.id] = { cp: 0, lives: id === CASTLE_ID ? 3 : isArena(id) ? 1 : 0, finishedAt: null, falls: 0, out: false, best: p.z, outAt: null };
+  if (isArena(id)) c.plan = planArena(id, game.seed, COURSE_INFO[id].warning);
   // The castle needs a warden: the last round's winner, else the next in line.
   if (id === CASTLE_ID && game.players.length >= 2) {
     const order = game.players.map((p) => p.id);
@@ -1402,6 +1405,20 @@ export function fireTrap(game, id, trapId) {
 function courseTick(game, dt) {
   const c = game.course;
   c.t += dt;
+  if (c.id === WALL_ID) {
+    // A wall that has crossed the stage counts for everyone still on it.
+    for (const w of c.plan.waves) {
+      if (w.n <= (c.wave || 0)) continue;
+      const z = wallAt(w, c.t);
+      if (!(z == null ? c.t > w.at : z > STAGE_BACK + WALL_DEPTH)) break;
+      c.wave = w.n;
+      for (const p of game.players) {
+        const rec = c.runners[p.id];
+        if (rec && !rec.out && p.space === "field") rec.cp = w.n;
+      }
+      courseEvent(game, "wave", null, w.n);
+    }
+  }
   if (c.id !== CASTLE_ID) return;
   const regen = game.phase === "impact" ? 7 : game.phase === "warning" ? 5 : 0;
   c.energy = Math.min(ENERGY_MAX, c.energy + regen * dt);
@@ -1420,6 +1437,7 @@ function courseAfterMove(game, p, cause) {
   const fault = p.fault;
   delete p.fault;
   if (!rec || rec.out) return;
+  if (c.id === WALL_ID && wallPush(c, L, c.t, p)) p.wallAt = game.elapsed;
   if (p.y < L.killY || (fault && !(p.grace > 0)) || cause || p.hp <= 0)
     return loseCourseLife(game, p, rec, p.y < L.killY ? "splash" : fault || "hit");
   if (p.z < rec.best) rec.best = p.z;
@@ -1435,13 +1453,48 @@ function courseAfterMove(game, p, cause) {
     courseEvent(game, "finish", p, rec.place);
   }
 }
+// Last stand: Q shoves whoever stands in front, within reach, once a second.
+export const SHOVE_REACH = 1.75, SHOVE_COOLDOWN = 1;
+function courseShove(game, p, input = null) {
+  const c = game.course, rec = c.runners[p.id];
+  if (game.phase !== "impact" || !rec || rec.out || p.space !== "field" || (p.shoveReadyAt ?? 0) > game.elapsed) return false;
+  p.shoveReadyAt = game.elapsed + SHOVE_COOLDOWN;
+  p.shoveAt = game.elapsed;
+  // Face the way the stick points, else the way the body faces.
+  const ix = Number(input?.x) || 0, iz = Number(input?.z) || 0, steer = Math.hypot(ix, iz) > 0.1;
+  if (steer) p.yaw = Math.atan2(ix, iz);
+  const fx = Math.sin(p.yaw || 0), fz = Math.cos(p.yaw || 0);
+  let target = null, best = Infinity;
+  for (const q of game.players) {
+    const r = c.runners[q.id];
+    if (q === p || !r || r.out || q.space !== "field" || Math.abs(q.y - p.y) > 1.4) continue;
+    const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+    if (d > SHOVE_REACH || d < 1e-6 || (dx * fx + dz * fz) / d < 0.35) continue;
+    if (d < best) { best = d; target = q; }
+  }
+  if (!target) return false;
+  const d = Math.max(best, 1e-6), nx = (target.x - p.x) / d, nz = (target.z - p.z) / d;
+  target.driftX = (target.driftX || 0) + nx * 8.5;
+  target.driftZ = (target.driftZ || 0) + nz * 8.5;
+  target.vy = Math.max(target.vy || 0, 3.2);
+  target.grounded = false;
+  target.coyote = 0;
+  target.stun = Math.max(target.stun || 0, 0.4);
+  target.hitAt = game.elapsed;
+  p.driftX = (p.driftX || 0) - nx * 1.5;
+  p.driftZ = (p.driftZ || 0) - nz * 1.5;
+  courseEvent(game, "shove", p, target.id);
+  return true;
+}
 function loseCourseLife(game, p, rec, why) {
   const c = game.course, L = courseLayout(c.id);
   rec.falls++;
-  if (c.id === CASTLE_ID) rec.lives--;
-  courseEvent(game, rec.lives <= 0 && c.id === CASTLE_ID ? "out" : why === "splash" ? "splash" : "hit", p, why);
-  if (c.id === CASTLE_ID && rec.lives <= 0) {
+  const limited = c.id !== RACE_ID;
+  if (limited) rec.lives--;
+  courseEvent(game, rec.lives <= 0 && limited ? "out" : why === "splash" ? "splash" : "hit", p, why);
+  if (limited && rec.lives <= 0) {
     rec.out = true;
+    rec.outAt = Math.round(game.elapsed * 100) / 100;
     const elapsed = Math.round(game.elapsed * 10) / 10, cause = "course-" + why;
     campaigns.get(game).knockouts.push({ id: p.id, name: p.name, cause, elapsed });
     respawn(p, game.safeWorld.map);
@@ -1462,6 +1515,11 @@ function courseDecided(game) {
   const c = game.course;
   const recs = game.players.filter((p) => c.runners[p.id]).map((p) => c.runners[p.id]);
   if (!recs.length) return true;
+  if (isArena(c.id)) {
+    const standing = recs.filter((r) => !r.out).length;
+    if (!standing || (recs.length > 1 && standing <= 1)) return true;
+    return c.id === WALL_ID && (c.wave || 0) >= c.plan.waves.length;
+  }
   if (c.id !== CASTLE_ID)
     return recs.every((r) => r.finishedAt != null) || (c.firstFinish != null && game.elapsed - c.firstFinish >= 25);
   return recs.some((r) => r.finishedAt != null) || recs.every((r) => r.out);
@@ -1469,14 +1527,16 @@ function courseDecided(game) {
 // Ranking: finishers by time, then the furthest along.
 export function courseRanking(game) {
   const c = game.course, L = courseLayout(c.id);
+  const arena = isArena(c.id);
   return game.players.filter((p) => c.runners[p.id]).map((p) => ({ p, r: c.runners[p.id] }))
-    .sort((a, b) =>
-      (a.r.finishedAt ?? Infinity) - (b.r.finishedAt ?? Infinity) ||
+    .sort((a, b) => arena
+      ? Number(a.r.out) - Number(b.r.out) || (b.r.outAt ?? Infinity) - (a.r.outAt ?? Infinity) || b.r.cp - a.r.cp
+      : (a.r.finishedAt ?? Infinity) - (b.r.finishedAt ?? Infinity) ||
       Number(a.r.out) - Number(b.r.out) || b.r.cp - a.r.cp || a.r.best - b.r.best)
     .map(({ p, r }, i) => ({
       id: p.id, name: p.name, place: i + 1, time: r.finishedAt, cp: r.cp, falls: r.falls,
       lives: c.id === CASTLE_ID ? Math.max(0, r.lives) : null, out: r.out,
-      progress: Math.round(Math.max(0, L.spawn.z - r.best)),
+      progress: arena ? (c.id === WALL_ID ? r.cp : Math.round((r.outAt ?? game.elapsed) * 10) / 10) : Math.round(Math.max(0, L.spawn.z - r.best)),
     }));
 }
 function completeCourse(game) {
@@ -1484,7 +1544,12 @@ function completeCourse(game) {
   const ranking = courseRanking(game);
   const warden = c.warden && game.players.find((p) => p.id === c.warden);
   let winners, verdict;
-  if (c.id !== CASTLE_ID) {
+  if (isArena(c.id)) {
+    // Everyone still standing wins; if nobody is, the one who lasted longest.
+    winners = ranking.filter((r) => !r.out);
+    if (!winners.length) winners = ranking.slice(0, 1);
+    verdict = "survive";
+  } else if (c.id !== CASTLE_ID) {
     winners = ranking.filter((r) => r.time != null).slice(0, 1);
     verdict = "race";
   } else {
@@ -1502,7 +1567,8 @@ function completeCourse(game) {
     stage: game.stage, round: game.round, disaster: c.id, sceneName: L.name,
     survivors: winners.map((w) => w.id), survivorNames: winners.map((w) => w.name),
     total: ranking.length + (warden ? 1 : 0), knockouts: campaign.knockouts,
-    course: { id: c.id, verdict, ranking, wardenId: warden?.id ?? null, wardenName: warden?.name ?? null, traps: c.traps.length },
+    course: { id: c.id, verdict, ranking, wardenId: warden?.id ?? null, wardenName: warden?.name ?? null, traps: c.traps.length,
+      waves: c.id === WALL_ID ? (c.wave || 0) : null },
   };
   setMap(game, game.safeSeed, "safe");
   for (const p of game.players) {

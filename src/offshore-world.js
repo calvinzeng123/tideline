@@ -283,7 +283,7 @@ function airArena(root,state){
     const castle=state.flight==="course-castle";
     for(const b of course.blocks){
       const h=b.top+1.5,color=b.kind==="wall"||b.kind==="tower"?(castle?0x9a7f66:0xc9d3d8):b.kind==="bridge"?0xa77c4f:b.kind==="pad"?0xe8935a:castle?0xbab3a5:0xe4ecef;
-      const m=new T.Mesh(new T.BoxGeometry(b.x1-b.x0,h,b.z1-b.z0),mat(color));
+      const m=new T.Mesh(b.r?new T.CylinderGeometry(b.r,b.r,h,40):new T.BoxGeometry(b.x1-b.x0,h,b.z1-b.z0),mat(b.r?0xff9a5a:color));
       m.position.set((b.x0+b.x1)/2,h/2-1.5,(b.z0+b.z1)/2+120);group.add(m);
     }
   }else if(subway){

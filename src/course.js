@@ -8,7 +8,12 @@ import { flightContact } from "./flight.js";
 
 export const RACE_ID = "course-race";
 export const CASTLE_ID = "course-castle";
-export const isCourse = (id) => id === RACE_ID || id === CASTLE_ID;
+export const WALL_ID = "course-wall";
+export const LAST_ID = "course-last";
+export const COURSE_IDS = Object.freeze([RACE_ID, CASTLE_ID, WALL_ID, LAST_ID]);
+export const isCourse = (id) => COURSE_IDS.includes(id);
+// Arenas are survival rounds on one stage: no finish line, the last ones standing win.
+export const isArena = (id) => id === WALL_ID || id === LAST_ID;
 
 export const COURSE_INFO = Object.freeze({
   [RACE_ID]: Object.freeze({
@@ -24,6 +29,20 @@ export const COURSE_INFO = Object.freeze({
     line: "一名操控者在塔楼上布置滚石、弹簧拳、翻板、地刺等机关并亲手触发，其余挑战者各有 3 条命，闯到王座即赢。",
     tip: "操控者：开局 20 秒先布置，点地面放机关，点已放好的机关触发，能量会慢慢回满。挑战者：机关触发前会闪光预警，看准时机冲过去；第一个到终点的人下一回合当操控者。",
     warning: 20, impact: 150,
+  }),
+  [WALL_ID]: Object.freeze({
+    id: WALL_ID, title: "人形穿墙", english: "HOLE IN THE WALL", icon: "wall", art: "course-wall",
+    action: "站进墙洞，别被墙推下水",
+    line: "一面面挖了洞的墙从海上推过舞台：站进门洞、跳过窗洞，没对上就被推进海里。墙越来越快，洞越来越窄。",
+    tip: "看地面的提示框：绿色是门洞，站进去别动；橙色是窗洞，墙到面前时起跳。在门洞里跳起来会撞到门楣。被推下台就出局，坚持到最后一面墙或成为最后一人即获胜。",
+    warning: 5, impact: 120,
+  }),
+  [LAST_ID]: Object.freeze({
+    id: LAST_ID, title: "最后站台", english: "LAST STAND", icon: "target", art: "course-last",
+    action: "平台一圈圈塌掉，把别人推下去",
+    line: "海上的圆形站台从外圈开始一块块塌落，中央的扫杆越转越快。按 Q 把身边的人推下去，最后留在台上的人赢。",
+    tip: "闪红的地块两秒后塌落，赶紧离开。扫杆转过来时跳过去。Q（手机上点「推」）把面前的人推开，推完要等一秒。掉进海里就出局。",
+    warning: 5, impact: 95,
   }),
 });
 
@@ -105,11 +124,42 @@ function castleLayout() {
   };
 }
 
-const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout() };
+// ---- Hole in the wall: a square stage; walls rise from the sea ahead and sweep across it ----
+export const WALL_DEPTH = 0.6, WALL_TOP = 4.4, DOOR_TOP = 2.4, SILL_TOP = 0.9, WINDOW_TOP = 3.6;
+export const WALL_FROM = -36, WALL_TO = 14, STAGE_FRONT = -7, STAGE_BACK = 8, WALL_HALF = 8.5;
+function wallLayout() {
+  const T = 3;
+  return {
+    id: WALL_ID, name: "穿墙舞台", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 2 }, lookAt: { x: 0, z: -20 },
+    checkpoints: [], path: [], machines: [], tower: null,
+    blocks: [span("floor", -7, 7, STAGE_FRONT, STAGE_BACK, T, { tone: "stage" })],
+    hints: [[Infinity, "看地面提示框：绿框站进去，橙框到时起跳"]],
+  };
+}
+// ---- Last stand: a round stage in four rings of tiles ----
+export const RINGS = Object.freeze([[0, 3.4, 1], [3.4, 6.4, 8], [6.4, 9.2, 12], [9.2, 11.6, 16]]);
+function lastLayout() {
+  const T = 3, R = RINGS.at(-1)[1];
+  const tiles = [];
+  RINGS.forEach(([r0, r1, n], ring) => {
+    for (let k = 0; k < n; k++) tiles.push({ i: tiles.length, ring, r0, r1, a0: k * TAU / n, a1: (k + 1) * TAU / n });
+  });
+  return {
+    id: LAST_ID, name: "最后站台", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 0 }, lookAt: { x: 0, z: -14 },
+    checkpoints: [], path: [], machines: [], tower: null, tiles, radius: R,
+    blocks: [span("disc", -R, R, -R, R, T, { r: R, cx: 0, cz: 0, tone: "disc" })],
+    hints: [[Infinity, "闪红的地块要塌了，往中间站，按 Q 推人"]],
+  };
+}
+
+const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout(), [WALL_ID]: wallLayout(), [LAST_ID]: lastLayout() };
 export const courseLayout = (id) => layouts[id] || null;
 
-const inside = (b, x, z) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
-export const walkable = (b) => b.kind === "floor" || b.kind === "pad" || b.kind === "bridge";
+const inside = (b, x, z) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 &&
+  (b.r == null || Math.hypot(x - b.cx, z - b.cz) <= b.r);
+export const walkable = (b) => b.kind === "floor" || b.kind === "pad" || b.kind === "bridge" || b.kind === "disc";
 
 // The highest top of any block at (x, z): the terrain as a map sees it.
 export function courseGround(L, x, z) {
@@ -306,14 +356,137 @@ const TRAP_FX = {
 // Everything moving on the course at its clock `t`.
 export function courseFrame(id, course, t) {
   const L = layouts[id];
-  const f = { id, time: Number.isFinite(t) ? Math.max(0, t) : 0, bodies: [], warnings: [], zones: [], holes: [], wind: null };
+  const f = { id, time: Number.isFinite(t) ? Math.max(0, t) : 0, bodies: [], warnings: [], zones: [], holes: [], wind: null, walls: [], tiles: [] };
   if (!L) return f;
+  if (id === WALL_ID) wallFrame(f, course, L, f.time);
+  if (id === LAST_ID) lastFrame(f, course, L, f.time);
   for (const m of L.machines) MACHINES[m.type](f, m, f.time);
   for (const trap of course?.traps ?? []) {
     const live = trapLive(trap, f.time);
     if (live) TRAP_FX[trap.kind](f, trap, L, live);
   }
   return f;
+}
+
+// ---- Arena plans: made once a round from its seed, replayed by every client ----
+function lcg(seed) {
+  let x = (seed >>> 0) || 1;
+  return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+export const WAVES = 14;
+export function planArena(id, seed, start) {
+  const rand = lcg(seed);
+  if (id === WALL_ID) {
+    const waves = [];
+    let at = start + 2;
+    for (let n = 0; n < WAVES; n++) {
+      const speed = Math.min(7.4, 3.5 + 0.32 * n);
+      const width = Math.max(1.35, 2 - 0.05 * n);
+      const count = n < 4 ? 2 : rand() < 0.5 ? 2 : 1;
+      const holes = [];
+      for (let tries = 0; holes.length < count && tries < 40; tries++) {
+        const x = Math.round((-5.2 + rand() * 10.4) * 10) / 10;
+        if (holes.some((h) => Math.abs(h.x - x) < 3.2)) continue;
+        holes.push({ x, w: width, kind: n >= 2 && rand() < 0.45 ? "window" : "door" });
+      }
+      holes.sort((a, b) => a.x - b.x);
+      waves.push({ n: n + 1, at: Math.round(at * 100) / 100, speed, holes });
+      at += 30 / speed;
+    }
+    return { waves };
+  }
+  if (id === LAST_ID) {
+    // Outer ring first, then inwards; the centre stays. Each tile flashes for two seconds first.
+    const L = layouts[LAST_ID], drops = L.tiles.map(() => null);
+    const windows = [null, [50, 62], [30, 45], [8, 25]];
+    for (let ring = 1; ring < RINGS.length; ring++) {
+      const ids = L.tiles.filter((tile) => tile.ring === ring).map((tile) => tile.i);
+      for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+      const [a, b] = windows[ring];
+      ids.forEach((tid, k) => { drops[tid] = Math.round((start + a + (b - a) * k / Math.max(1, ids.length - 1)) * 100) / 100; });
+    }
+    return { drops, sweepFrom: start + 18, sweepFast: start + 58 };
+  }
+  return {};
+}
+export const TILE_WARN = 2.2;
+// Where a wall of wave `w` stands at time t, or null before it rises / after it has gone.
+export function wallAt(w, t) {
+  if (t < w.at) return null;
+  const z = WALL_FROM + w.speed * (t - w.at);
+  return z > WALL_TO ? null : z;
+}
+// The solid parts of a wall, as x/y spans over the floor (y relative to the floor).
+export function wallPieces(w) {
+  const pieces = [];
+  let x = -WALL_HALF;
+  for (const h of w.holes) {
+    const a = h.x - h.w / 2, b = h.x + h.w / 2;
+    pieces.push({ x0: x, x1: a, y0: -3, y1: WALL_TOP });
+    if (h.kind === "door") pieces.push({ x0: a, x1: b, y0: DOOR_TOP, y1: WALL_TOP });
+    else pieces.push({ x0: a, x1: b, y0: -3, y1: SILL_TOP }, { x0: a, x1: b, y0: WINDOW_TOP, y1: WALL_TOP });
+    x = b;
+  }
+  pieces.push({ x0: x, x1: WALL_HALF, y0: -3, y1: WALL_TOP });
+  return pieces;
+}
+function wallFrame(f, course, L, t) {
+  for (const w of course?.plan?.waves ?? []) {
+    const z = wallAt(w, t);
+    if (z == null) continue;
+    f.walls.push({ key: "wall" + w.n, n: w.n, z, speed: w.speed, holes: w.holes, rise: Math.min(1, (t - w.at) / 1.4) });
+    // The holes show on the stage floor while the wall is on its way.
+    if (z < STAGE_BACK - 1)
+      for (const h of w.holes) stripe(f, "hole" + w.n + "-" + h.x, h.x, clamp(z + 6, STAGE_FRONT + 1.2, STAGE_BACK - 1.2), h.w - 0.1, 1.6,
+        clamp((z - WALL_FROM) / 8, 0.25, 1), h.kind === "door" ? "mint" : "amber");
+  }
+}
+export function sweepAngle(plan, t) {
+  if (!plan || t < plan.sweepFrom) return null;
+  const slow = 0.7, fast = 1.05;
+  return t < plan.sweepFast ? slow * (t - plan.sweepFrom) : slow * (plan.sweepFast - plan.sweepFrom) + fast * (t - plan.sweepFast);
+}
+function lastFrame(f, course, L, t) {
+  const plan = course?.plan;
+  if (!plan?.drops) return;
+  for (const tile of L.tiles) {
+    const at = plan.drops[tile.i];
+    if (at == null || t < at - TILE_WARN) continue;
+    f.tiles.push({ i: tile.i, warn: t < at ? 1 - (at - t) / TILE_WARN : 1, fall: t >= at ? t - at : null });
+  }
+  const a = sweepAngle(plan, t);
+  if (a != null) {
+    const omega = t < plan.sweepFast ? 0.7 : 1.05;
+    body(f, "sweep", "sweeper", "bar", 0, L.floorY + 0.55, 0, { length: 2 * RINGS[2][1], r: 0.26 }, 0, 0, 0,
+      { angle: a, omega, lift: 4.6, power: 0.9, stun: 0.25 });
+  }
+}
+// Has the tile under (x, z) fallen by time t?
+export function tileGone(course, L, t, x, z) {
+  const drops = course?.plan?.drops;
+  if (!drops) return false;
+  const r = Math.hypot(x, z);
+  const ring = RINGS.findIndex(([r0, r1]) => r >= r0 && r < r1);
+  if (ring <= 0) return false;
+  const n = RINGS[ring][2], a = (Math.atan2(z, x) + TAU) % TAU;
+  const first = RINGS.slice(0, ring).reduce((sum, rr) => sum + rr[2], 0);
+  const at = drops[first + Math.min(n - 1, Math.floor(a / (TAU / n)))];
+  return at != null && t >= at;
+}
+// A wall meets a player: shove them along with it (or back, if they are behind it).
+export const ARENA_RADIUS = RADIUS, ARENA_HEIGHT = HEIGHT;
+export function wallPush(course, L, t, p) {
+  let pushed = false;
+  for (const w of course?.plan?.waves ?? []) {
+    const z = wallAt(w, t);
+    if (z == null || Math.abs(p.z - z) >= WALL_DEPTH / 2 + RADIUS) continue;
+    const feet = p.y - L.floorY;
+    const hit = wallPieces(w).some((q) => p.x + RADIUS > q.x0 && p.x - RADIUS < q.x1 && feet < q.y1 && feet + HEIGHT > q.y0);
+    if (!hit) continue;
+    p.z = p.z >= z ? z + WALL_DEPTH / 2 + RADIUS + 0.001 : z - WALL_DEPTH / 2 - RADIUS - 0.001;
+    pushed = true;
+  }
+  return pushed;
 }
 
 // One hit (or a push from a fan) on a runner's capsule, with the extras of a course.
@@ -348,6 +521,7 @@ export function courseFloor(game, x, z, feet) {
   const L = layouts[game.flight];
   const top = courseStatic(L, x, z, feet);
   if (top === L.floorY && game.course?.traps?.length && holeAt(game.course, game.course.t, x, z)) return -Infinity;
+  if (top === L.floorY && game.flight === LAST_ID && tileGone(game.course, L, game.course?.t ?? 0, x, z)) return -Infinity;
   return top;
 }
 
@@ -355,7 +529,7 @@ const gateShut = (game, p) => game.phase !== "impact" && game.course?.warden !==
 // Walls, pillars, platform sides and the start gate. Slides along what it meets.
 export function courseConstrain(game, p, nx, nz) {
   const L = layouts[game.flight];
-  const shut = gateShut(game, p) && p.z >= L.gateZ;
+  const shut = L.gateZ != null && gateShut(game, p) && p.z >= L.gateZ;
   const blocked = (x, z) => {
     if (shut && z < L.gateZ + RADIUS) return true;
     for (const b of L.blocks)

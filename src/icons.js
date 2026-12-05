@@ -32,6 +32,8 @@ const paths = {
   close: '<path d="m5 5 14 14m0-14L5 19"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   castle: '<path d="M3 21V9h3V6h3v3h2V4h2v5h2V6h3v3h3v12h-6v-5a2 2 0 0 0-4 0v5z"/>',
+  wall: '<path d="M3 4h18v16H3zM3 9h18M3 14h18M8 4v5m8-5v5M12 9v5m-6 0v6m12-6v6"/><path d="M10 20v-4a2 2 0 0 1 4 0v4"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2"/>',
   flag: '<path d="M5 21V3q4-3 8 0t8 0v10q-4 3-8 0t-8 0"/>',
   heart: '<path d="M12 20 4 12C-2 3 8 0 12 7c4-7 14-4 8 5z"/>',
   jump: '<path d="m6 10 6-6 6 6m-6-5v11M4 20h16"/>',

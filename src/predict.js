@@ -3,6 +3,7 @@ import { calmHazard } from "./disasters.js";
 import { cabinPose } from "./cabin.js";
 import { framedPanel } from "./panels.js";
 import { machineTime } from "./pressure.js";
+import { WALL_ID, courseLayout, wallPush } from "./course.js";
 
 // Online, the room that moves you is a round trip away. Your own character is moved here at
 // once, step for step, by the room's own footwork (predictStep) and the movement you sent.
@@ -108,8 +109,13 @@ export function createSelfPredictor() {
     return scratch;
   }
   // The room's clock moves on before a step, so step k ends at the state's time plus k - origin + 1 steps.
-  const step = (sent, s, k) =>
+  const step = (sent, s, k) => {
     predictStep(world, s, inputAt(sent, k), STEP, machineryAt(world, originElapsed + (k - origin + 1) * STEP));
+    // The walls of hole-in-the-wall move on their own clock: push as the room will.
+    const course = world.course;
+    if (course?.id === WALL_ID && world.phase === "impact")
+      wallPush(course, courseLayout(WALL_ID), course.t + (k - origin + 1) * STEP, s);
+  };
 
   return {
     reset() {
