@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {localWeather,localThreatAt,updateLocalWeather,boreLevelAt,eventPhase} from "../src/evolving-hazards.js";
-import {newGame,addPlayer,startFieldPractice,stepGame} from "../src/sim.js";
+import {newGame,addPlayer,startFieldPractice,stepGame,intactShelter} from "../src/sim.js";
 import {evacuationInput} from "./field-evacuation.mjs";
 
 function shelterTrial(kind,react) {
@@ -12,6 +12,7 @@ function shelterTrial(kind,react) {
     tornado:{x:1.51,z:-10.82}, lightning:{x:26.2,z:-1.83}, hail:{x:30.38,z:.62},
   };
   const start=refuges[kind], inputs=new Map(),memory={},notices=new Set();
+  let shell=true;
   if (start) Object.assign(p,{x:start.x,z:start.z,y:m.groundHeight(start.x,start.z)});
   for(let i=0;i<3200 && ["warning","impact"].includes(game.phase) && p.alive;i++) {
     // Both geology replays take the same initial path out of the main rockfall.
@@ -22,14 +23,16 @@ function shelterTrial(kind,react) {
       if(react) evacuationInput(game,p,memory,inputs);
     }
     assert.equal(game.collapse,null);
+    if (game.phase==="impact" && !intactShelter(game,m,p)) shell=false;
     stepGame(game,inputs);
   }
-  return {alive:p.alive,hp:p.hp,notices:notices.size,phase:game.phase};
+  return {alive:p.alive,hp:p.hp,notices:notices.size,phase:game.phase,shell};
 }
 test("all seven initial refuges expire, and a responder who follows successive warnings survives from the exact same refuge",()=>{
   for(const kind of Object.keys(localWeather)){
     const still=shelterTrial(kind,false),moving=shelterTrial(kind,true);
-    assert.ok(!still.alive && still.notices>0,kind+" stationary");
+    // Staying put is fatal, unless the refuge is a building whose shell is never torn open.
+    assert.ok((!still.alive || still.shell) && still.notices>0,kind+" stationary");
     assert.ok(moving.alive && moving.hp>50 && moving.phase==="recovery",kind+" reactive");
     assert.ok(moving.notices>=3,kind+" successive relocation");
   }

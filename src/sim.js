@@ -12,6 +12,7 @@ import {
   clamp,
   updateHazard,
   waterHeightAt,
+  wallBreaches,
   weatherForces,
 } from "./disasters.js";
 import { panelSurfaceAt, nearbyRubble, resolveRubble } from "./panels.js";
@@ -595,7 +596,8 @@ function constrainHorizontal(game, p, nx, nz) {
         game.phase === "impact" &&
         ["tsunami", "tornado"].includes(game.disaster) &&
         normalVelocity < -4.8 &&
-        !p.grace
+        !p.grace &&
+        !(game.disaster === "tornado" && intactShelter(game, map, p))
       ) {
         p.hp -= Math.min(45, (-normalVelocity - 4.8) * 4.6);
         p.grace = 0.72;
@@ -619,6 +621,15 @@ export function shelteredIndoors(game, map, p) {
     ? map.ceilingHeight(p.x, p.z, p.y, game.destroyed)
     : map.roofHeight(p.x, p.z, game.destroyed);
   return roof != null && p.y < roof - 0.18;
+}
+// Blows (hail, strikes, wind, shaking, rockfall, flying debris) cannot reach someone inside an
+// undamaged shell: the roof or a wall at their level has to be torn off first. Water and fire
+// still get in, so they keep the partial relief above.
+export const BLOWS_ONLY = new Set(["hail", "lightning", "tornado", "quake", "landslide"]);
+const coveredThisStep = new Set();
+export function intactShelter(game, map, p) {
+  if (!shelteredIndoors(game, map, p)) return false;
+  return !wallBreaches(map.buildingAt(p.x, p.z, game.destroyed), game.destroyed, p.y);
 }
 
 function movePlayer(
@@ -768,17 +779,22 @@ function movePlayer(
     p.jumpBuffer = p.coyote = 0;
   }
   const hpBefore = p.hp;
+  const covered = !game.flight && !unsupported && coveredThisStep.has(p);
   const stormLift = game.flight || unsupported
     ? 0
     : weatherForces(game, map, p, wet, ground, dt, strikePulse);
+  if (covered && BLOWS_ONLY.has(game.disaster)) p.hp = Math.max(p.hp, hpBefore);
   let cause = game.disaster;
   if (!unsupported && secondary && p.hp > 0) {
+    const before = p.hp;
     weatherForces(secondary, map, p, 0, ground, dt, secondaryPulse);
+    if (covered && BLOWS_ONLY.has(secondary.disaster)) p.hp = Math.max(p.hp, before);
     if (p.hp <= 0) cause = secondary.disaster;
   }
   if (!unsupported && game.debris.length) {
     const before = p.hp;
     collidePlayer(game, p);
+    if (covered) p.hp = Math.max(p.hp, before);
     if (before > 0 && p.hp <= 0) cause = "debris";
   }
   // An intact roof overhead takes most of the weather and debris: hiding indoors buys time.
@@ -1068,6 +1084,12 @@ export function stepGame(game, inputs, dt = STEP) {
     game.remaining = Math.max(0, game.duration - game.elapsed);
   }
   const violent = game.phase === "impact";
+  // Shelter is judged before anything breaks this step, so a blow that tears the roof
+  // off cannot also land on the person under it in the same instant.
+  coveredThisStep.clear();
+  if (violent && !game.flight)
+    for (const p of game.players)
+      if (p.alive && worldForPlayer(game, p) === game && intactShelter(game, game.map, p)) coveredThisStep.add(p);
   if (game.cycle) {
     game.pressure = violent ? pressureAt(game.elapsed, game.duration, game.stage) : roundBase(game.stage);
     if (violent) {
