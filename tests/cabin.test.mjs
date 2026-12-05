@@ -273,3 +273,27 @@ test("in a cycle ride a grip tires fast in the stream and slowly in a calm lee",
   const lee = hold(calm, 12);
   assert.ok(lee > GRIP_SECONDS * 2 && lee > stream * 3, `lee ${lee.toFixed(2)} vs stream ${stream.toFixed(2)}`);
 });
+
+test("letting go and grabbing again does not refresh a tired grip; time off the rail does", async () => {
+  const g = await hardRide();
+  const p = g.players[0];
+  const door = CABIN_DOORS[0];
+  const windy = CABIN_PANELS.find((q) => q.row === door.row && Math.sign(q.x) === door.side).id;
+  g.cabin.open.push({ id: door.id, at: g.cabin.t });
+  park(p, windy); keep(g);
+  assert.ok(toggleCabinHold(g, "a", true));
+  // Release and re-grab every 2.5 s right beside the open door: the hand still gives out.
+  let held = 0, since = 0, slipped = false;
+  for (let i = 0; i < 20 / STEP && !slipped; i++) {
+    Object.assign(p, { hp: 1e6, grace: 99 });
+    if (since >= 2.5) { toggleCabinHold(g, "a", false); toggleCabinHold(g, "a", true); since = 0; }
+    stepGame(g, new Map()); held += STEP; since += STEP;
+    slipped = p.gripRest > 0;
+  }
+  assert.ok(slipped && held < GRIP_SECONDS, "regrabbing kept the hand fresh for " + held.toFixed(2) + " s");
+  // Off the rail the hand recovers.
+  park(p, CABIN_PANELS.find((q) => q.row === 4 && q.x > 0).id); keep(g);
+  p.gripTime = GRIP_SECONDS * 0.8;
+  for (let i = 0; i < 2 / STEP; i++) { keep(g); stepGame(g, new Map()); }
+  assert.ok(p.gripTime < GRIP_SECONDS * 0.8 - 1.5, "recovered to " + p.gripTime.toFixed(2));
+});

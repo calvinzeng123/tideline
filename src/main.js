@@ -150,9 +150,9 @@ function savedBots() {
   const n = Number(read("botCount", read("bots", "off") === "on" ? "3" : "0"));
   return Math.max(0, Math.min(BOT_MAX, Number.isFinite(n) ? n : 0));
 }
-const stepperHtml = (n, scope = "", label = "BOT") =>
-  '<span class="bot-label">' + label + '</span><button type="button" data-action="bots-less" data-scope="' + scope + '" aria-label="少一个 BOT">−</button><b>' + n +
-  '</b><button type="button" data-action="bots-more" data-scope="' + scope + '" aria-label="多一个 BOT">+</button>';
+const stepperHtml = (n, scope = "", label = "电脑队友") =>
+  '<span class="bot-label">' + label + '</span><button type="button" data-action="bots-less" data-scope="' + scope + '" aria-label="少一个电脑队友">−</button><b>' + n +
+  '</b><button type="button" data-action="bots-more" data-scope="' + scope + '" aria-label="多一个电脑队友">+</button>';
 function renderSteppers() {
   for (const el of document.querySelectorAll("[data-bot-stepper]:not([data-bot-stepper=room])")) el.innerHTML = stepperHtml(savedBots(), "", el.dataset.botLabel);
 }
@@ -217,8 +217,9 @@ const mapGroups = [
 const mapById = Object.fromEntries(mapGroups.flatMap((g) => g.items).map((m) => [m.id, m]));
 // Second level: the random cycle by default. Choosing one map is a third level of its own.
 const setup = { mode: "solo", pick: null, tab: 0, form: "standard", view: "main" };
+// Each visit starts from the default, the random cycle; nothing carries over from the last one.
 function openSetup(mode) {
-  Object.assign(setup, { mode, view: "main" });
+  Object.assign(setup, { mode, pick: null, tab: 0, form: "standard", view: "main" });
   renderSetup();
 }
 function renderSetup() {
@@ -528,6 +529,8 @@ async function showInvite() {
     notice("可复制邀请链接或发送房间码");
   }
 }
+// Classic rooms always cycle; a classic game that does not is one map practised on repeat.
+const singleMapPractice = (s) => s?.mode === "classic" && s.cycle === false;
 function stageIcons(history = [], stage = 0, completed = 0) {
   return Array.from({ length: 7 }, (_, i) => {
     const s = scenarioById[history[i]];
@@ -759,7 +762,8 @@ function processState(next) {
     lastRevealed = next.seed;
     announceDisaster(next);
   }
-  $("#cycle-track").hidden = map.mapKind === "safe";
+  // A single-map practice repeats one island: no seven-station track.
+  $("#cycle-track").hidden = map.mapKind === "safe" || singleMapPractice(next);
   $("#cycle-track").classList.toggle("pressure-track", Boolean(next.cycle));
   $("#cycle-track").innerHTML = next.cycle ? pressureMeter(next) : stageIcons(
     next.history,
@@ -783,7 +787,7 @@ function processState(next) {
         : firstName ? "第一回合：" + firstName + "，之后每回合随机。" : "每回合随机一种灾害，越到最后越凶。";
 
     $("#dock-roster").textContent = !session.code
-      ? (session.botCount ? "1 名玩家 · " + session.botCount + " 名 BOT" : "单人演练")
+      ? (session.botCount ? "1 名玩家 · " + session.botCount + " 名电脑队友" : "单人练习")
       : (host ? "房主" : "等待房主出发") +
         " · 小队 " +
         next.players.length +
@@ -1199,9 +1203,9 @@ function updateHUD() {
   $("#hud-phase").textContent =
     fromTower ? "安全岛观景台　/　等待登岛" : dock || ready || stopover
       ? "群岛救援队　/　集合点"
-      : "第 " +
+      : (singleMapPractice(state) ? "单图练习　" : "第 " +
         state.stage +
-        (state.cycle ? " 回合　" : " / 7 站　") +
+        (state.cycle ? " 回合　" : " / 7 站　")) +
         (labels[phase] || "") +
         "　" +
         Math.floor(time / 60) +
@@ -1268,7 +1272,7 @@ function updateHUD() {
     const wind=draught<2 ? "无风" : draught<6 ? "微风" : draught<14 ? "强风" : "狂风";
     // The subway shares the mechanic; only the words change.
     const sub=cabin.kind==="subway", door=sub ? "车门" : "舱门", part=sub ? "车厢段" : "舱段", wall=sub ? "隔断" : "隔板";
-    detail=door + " " + opened + "/" + CABIN_DOORS.length + " 已开　脚下" + wind + (held ? (gripLeft != null ? "　握力 " + Math.round(gripLeft/GRIP_SECONDS*100) + "%" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : "　双手自由"));
+    detail=door + " " + opened + "/" + CABIN_DOORS.length + " 已开　脚下" + wind + (held ? (gripLeft != null ? "　握力 " + Math.round(gripLeft/GRIP_SECONDS*100) + "%" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : local.cabin?.hard && me.gripTime > 0.05 ? "　握力恢复中 " + Math.round((1 - me.gripTime/GRIP_SECONDS)*100) + "%" : "　双手自由"));
     if (warning) {
       objective="这一段的"+door+"即将爆开，穿过"+wall+"中间的过道到别的"+part;
       distance=Math.max(0,warning.fall-cabin.t).toFixed(1)+" s";

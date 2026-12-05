@@ -541,8 +541,9 @@ export function toggleCabinHold(game,id,desired) {
   }
   const panel=cabinHandleAt(game.cabin,p);
   if(panel==null || p.holdPanel===panel || (p.gripRest || 0) > 0) return false;
+  // A fresh grab keeps the fatigue already in the hand: letting go and grabbing again
+  // does not reset it, only time off the rail does.
   p.holdPanel=panel;
-  p.gripTime=0;
   return true;
 }
 
@@ -708,8 +709,10 @@ function movePlayer(
   if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)))) delete p.holdPanel;
   // In a cycle ride a grip tires with the draught it fights: in a calm lee a hold lasts about
   // half a minute, in the stream by an open door barely three seconds. Then the hand slips briefly.
+  // Off the rail the hand recovers at one second of grip per second.
   if (game.cabin?.hard) {
     p.gripRest = Math.max(0, (p.gripRest || 0) - dt);
+    if (p.holdPanel == null && p.gripTime > 0) p.gripTime = Math.max(0, p.gripTime - dt * GRIP_RECOVERY);
     const strain = p.holdPanel != null ? gripStrain(game.cabin, p) : 0;
     if (p.holdPanel != null && (p.gripTime = (p.gripTime || 0) + dt * strain) >= GRIP_SECONDS) {
       delete p.holdPanel;
@@ -1046,6 +1049,7 @@ const STORM_FIELDS = ["harbor", "farm", "freight", "research", "forest", "downto
 const STORM_ONSET = 0.7;
 const DECIDED_HOLD_SECONDS = 2.5;
 export const KNOCKDOWN_SECONDS = 2.2;
+const GRIP_RECOVERY = 1;
 export { GRIP_SECONDS, GRIP_REST_SECONDS };
 // How fast a held rail tires the hand (1 = one second of grip per second).
 export function gripStrain(cabin, p) {

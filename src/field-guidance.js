@@ -75,7 +75,7 @@ export function hazardAdvice(kind, h, p, map, scene, timeToFall = Infinity) {
     active = scene.phase === "impact";
   const variant = HAZARD_VARIANTS[h?.variant];
   let text =
-    (variant && variant.kind === kind && variant.tip) || scenarioById[kind]?.action || "";
+    (variant && variant.kind === kind && (variant.action || variant.tip)) || scenarioById[kind]?.action || "";
   let reading = "",
     countdown = "",
     urgent = false;

@@ -17,34 +17,41 @@ export const DISASTERS = Object.freeze([
 export const HAZARD_VARIANTS = Object.freeze({
   "satellite-vortex": {
     kind: "tornado", name: "卫星龙卷",
+    action: "躲开两个风柱，进屋关门",
     tip: "较小的风柱绕主风柱移动，两条风带都会卷起碎片。观察小地图上的两个风柱，再进屋关门。",
   },
   "aftershock-sequence": {
     kind: "quake", name: "迁移余震",
+    action: "余震换位置，远离外墙",
     tip: "主震减弱后，余震会从新的位置沿断层方向传来。留意开裂的柱脚，远离可能掉落的外墙和楼板。",
   },
   "split-chute": {
     kind: "landslide", name: "双沟岩崩",
+    action: "横向撤出两条滚石沟",
     tip: "两条坡沟交替落石。查看小地图上正在落石的沟口，横向撤到两条滚石路线外。",
   },
   "wave-train": {
     kind: "tsunami",
     name: "后续浪列",
+    action: "浪不止一道，留在高地",
     tip: "第一道浪过后仍有较高的洪峰，等海水退去再离开高地。",
   },
   "spot-fire": {
     kind: "wildfire",
     name: "飞火山火",
+    action: "提防下风向新起的火头",
     tip: "风会把余烬带到火线前方，注意下风向新冒出的火头。",
   },
   "hail-squalls": {
     kind: "hail",
     name: "移动雹带",
+    action: "从雹带侧边撤到楼板下",
     tip: "冰雹集中在移动的云带下。沿雹带侧边撤离，或躲在完整楼板下。",
   },
   "double-strike": {
     kind: "lightning",
     name: "连击雷暴",
+    action: "落雷会连击，别回落点",
     tip: "同一落点可能连续放电两次，第一道闪电过后继续避开落点。",
   },
 });
