@@ -484,17 +484,33 @@ export function rockOnRubble(game, rock) {
   }
 }
 
+// Rubble whose top is no higher than this above the feet is a step: walked onto, not round.
+export const RUBBLE_STEP = 0.38;
+
+// Whether a slab's top is within a step where the feet cross its edge at (x, z), going in
+// along (-nx, -nz), and still a stride further in, where the crossing step may land.
+function steppable(b, x, z, nx, nz, limit) {
+  for (const reach of [0.002, 0.1]) {
+    const top = panelSurfaceAt(b, x - nx * reach, z - nz * reach);
+    if (top == null || top > limit) return false;
+  }
+  return true;
+}
+
 export function resolveRubble(game, p) {
   for (const b of nearbyRubble(game, p.x, p.z)) {
     const top = panelSurfaceAt(b, p.x, p.z);
-    if (top != null && top <= p.y + 0.38) continue;
+    if (top != null && top <= p.y + RUBBLE_STEP) continue;
     for (const h of [0.34, 0.89, 1.4]) {
-      const { n, distance } = nearest(b, p.x, p.y + h, p.z);
+      const { n, r, distance } = nearest(b, p.x, p.y + h, p.z);
       const axis = Math.hypot(n[0], n[2]);
       if (distance >= 0.33 || axis < 0.28) continue;
-      const penetration = Math.min(0.5, 0.33 - distance),
-        nx = n[0] / axis,
+      const nx = n[0] / axis,
         nz = n[2] / axis;
+      // Up against a low edge: let the feet over it, and settleFeet steps them up.
+      if (top == null && distance > 0 && steppable(b, b.x + r[0], b.z + r[2], nx, nz, p.y + RUBBLE_STEP))
+        break;
+      const penetration = Math.min(0.5, 0.33 - distance);
       p.x += nx * penetration;
       p.z += nz * penetration;
       const inward = p.vx * nx + p.vz * nz;

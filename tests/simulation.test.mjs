@@ -1089,6 +1089,64 @@ test("structural panels land before sleeping, support a responder and obstruct a
   assert.ok(p.x < box.x - box.width / 2 + 0.1);
 });
 
+test("fallen slabs no higher than a step are walked onto from any side; higher ones still stop you", () => {
+  const g = newGame("", 7),
+    m = g.map,
+    p = addPlayer(g, "a", "a");
+  g.cargo = [];
+  const ground = (x, z) => m.walkHeight?.(x, z, 50, g.destroyed) ?? m.groundHeight(x, z);
+  // Open, nearly level ground with five metres to spare all round the slab.
+  const clear = (x, z) =>
+    !m.buildingAt?.(x, z, g.destroyed) && m.roofHeight(x, z, g.destroyed) == null &&
+    m.obstacles.every((o) => !obstaclePresent(g, o) || Math.hypot(o.x - x, o.z - z) > o.r + 1.5);
+  let spot = null;
+  for (let r = 0; r < 40 && !spot; r += 2)
+    for (let a = 0; a < 16 && !spot; a++) {
+      const x = p.x + r * Math.cos((a * Math.PI) / 8),
+        z = p.z + r * Math.sin((a * Math.PI) / 8);
+      let open = Math.hypot(x, z) < m.radius - 10;
+      for (let dx = -5; dx <= 5 && open; dx += 0.5)
+        for (let dz = -5; dz <= 5 && open; dz += 0.5)
+          open = clear(x + dx, z + dz) && Math.abs(ground(x + dx, z + dz) - ground(x, z)) < 0.3;
+      if (open) spot = { x, z };
+    }
+  assert.ok(spot, "level open ground");
+  const walk = (thick, heading) => {
+    g.rubble = [];
+    spawnPanel(g, { id: "test:slab", role: "floor", material: "concrete", x: spot.x, y: ground(spot.x, spot.z) + thick / 2,
+      z: spot.z, width: 3, height: thick, depth: 2.4, rot: 0.4, mass: 200 }, 300);
+    const slab = g.debris.pop();
+    slab.omega.fill(0);
+    settleRubble(g, slab);
+    const top = panelSurfaceAt(slab, slab.x, slab.z),
+      dx = Math.sin(heading),
+      dz = Math.cos(heading),
+      along = () => (p.x - spot.x) * dx + (p.z - spot.z) * dz;
+    Object.assign(p, { x: spot.x - dx * 4.5, z: spot.z - dz * 4.5, vx: 0, vy: 0, vz: 0, grounded: true });
+    p.y = ground(p.x, p.z);
+    let onTop = 0,
+      slowest = Infinity;
+    for (let i = 0; i < 100; i++) {
+      const before = along();
+      stepGame(g, new Map([["a", { x: dx, z: dz }]]));
+      if (i > 30) slowest = Math.min(slowest, (along() - before) / STEP);
+      if (p.grounded && panelSurfaceAt(slab, p.x, p.z) != null && Math.abs(p.y - top) < 0.03) onTop++;
+    }
+    return { onTop, slowest, along: along(), side: Math.abs((p.x - spot.x) * dz - (p.z - spot.z) * dx) };
+  };
+  for (const thick of [0.12, 0.3])
+    for (const heading of [Math.PI / 2, Math.PI / 4, 0]) {
+      const { onTop, slowest, side } = walk(thick, heading);
+      const label = thick + " m slab, heading " + heading.toFixed(2) + ": ";
+      assert.ok(onTop > 10, label + "walked across its top (" + onTop + " steps)");
+      assert.ok(slowest > 4, label + "without being held up (" + slowest + " m/s)");
+      assert.ok(side < 0.05, label + "or steered round it (" + side + " m)");
+    }
+  const high = walk(0.6, Math.PI / 2);
+  assert.equal(high.onTop, 0);
+  assert.ok(high.along < -1, "a knee-high slab still stops you: " + high.along);
+});
+
 test("all twelve classic spectator slots stand on the seaward rooftop gallery and reenter the field", () => {
   for (const seed of [4, 11, 82, 159]) {
     const g = newGame("ROOFTOP", seed);

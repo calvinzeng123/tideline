@@ -15,7 +15,7 @@ import {
   wallBreaches,
   weatherForces,
 } from "./disasters.js";
-import { panelSurfaceAt, nearbyRubble, resolveRubble } from "./panels.js";
+import { panelSurfaceAt, nearbyRubble, resolveRubble, RUBBLE_STEP } from "./panels.js";
 import { planCampaign, assignCompanions } from "./campaign.js";
 import { collidePlayer, stepDebris } from "./debris.js";
 import { obstaclePresent, stepDamage, stepFoundations } from "./structures.js";
@@ -887,7 +887,7 @@ function settleFeet(game, p, previousFeet, broken) {
   if (!broken && p.vy <= 0 && game.rubble?.length) {
     for (const block of nearbyRubble(game, p.x, p.z)) {
       const top = panelSurfaceAt(block, p.x, p.z);
-      if (top != null && previousFeet >= top - 0.38)
+      if (top != null && previousFeet >= top - RUBBLE_STEP)
         floor = Math.max(floor, top);
     }
   }
