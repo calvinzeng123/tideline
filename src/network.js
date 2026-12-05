@@ -122,20 +122,52 @@ export async function openSession(options = {}) {
   }
 }
 
+// Movement leaves as soon as it changes (at most every 30 ms) and otherwise as a heartbeat.
+// Each message is numbered and kept in `log`, so the predictor can replay what the room has
+// not answered yet, step for step as the room will play it.
+export function createInputSender(send) {
+  let seq = 0,
+    latest = {},
+    pendingJump = false,
+    pendingUse = false,
+    lastKey = "",
+    lastAt = -Infinity;
+  const log = [];
+  return {
+    log,
+    set(data) {
+      latest = data;
+      if (data.jump) pendingJump = true;
+      if (data.use) pendingUse = true;
+    },
+    flush(now) {
+      const payload = normalizeInput(null, { ...latest, jump: pendingJump, use: pendingUse });
+      const key = payload.x + "," + payload.z + "," + payload.sprint;
+      const changed = pendingJump || pendingUse || key !== lastKey;
+      if (changed ? now - lastAt < 30 : now - lastAt <= 340) return false;
+      payload.seq = ++seq;
+      send(payload);
+      log.push({ seq, at: now, x: payload.x, z: payload.z, sprint: payload.sprint, jump: payload.jump });
+      if (log.length > 240) log.splice(0, log.length - 200);
+      lastKey = key;
+      lastAt = now;
+      pendingJump = pendingUse = false;
+      return true;
+    },
+  };
+}
+
 function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
   const ws = new WebSocket(url);
   return new Promise((resolve, reject) => {
     let joined = false,
-      quit = false,
-      pendingJump = false,
-      pendingUse = false,
-      latest = {},
-      lastSent = "",
-      lastSentAt = 0;
+      quit = false;
     let keepalive, movement;
     const send = (object) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(object));
     };
+    const sender = createInputSender((payload) => send({ type: "input", ...payload }));
+    const moving = () => joined && session.state && session.state.phase !== "result";
     const timeout = setTimeout(() => {
       ws.close();
       reject(Object.assign(new Error("连接超时，请检查房间码或网络"), {transient:true}));
@@ -145,13 +177,14 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
       code,
       state: null,
       rtt: 0,
+      // Movement sent and not yet forgotten: { seq, at, x, z, sprint, jump }, oldest first.
+      sent: sender.log,
       get hostId() {
         return session.state?.hostId;
       },
       input(data) {
-        latest = data;
-        if (data.jump) pendingJump = true;
-        if (data.use) pendingUse = true;
+        sender.set(data);
+        if (moving()) sender.flush(performance.now());
       },
       start() {
         send({ type: "start" });
@@ -195,26 +228,17 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
           () => send({ type: "ping", time: performance.now() }),
           8000,
         );
+        // Frames send changes at once (see input); this keeps the heartbeat going in a
+        // background tab, where frames stop.
         movement = setInterval(() => {
-          if (!session.state || session.state.phase === "result") return;
-          const payload = normalizeInput(null, {
-            ...latest,
-            jump: pendingJump,
-            use: pendingUse,
-          });
-          const key = [payload.x, payload.z, payload.sprint].join(",");
-          const now = performance.now();
-          if (pendingJump || pendingUse || key !== lastSent || now - lastSentAt > 340) {
-            send({ type: "input", ...payload });
-            lastSent = key;
-            lastSentAt = now;
-            pendingJump = false;
-            pendingUse = false;
-          }
+          if (moving()) sender.flush(performance.now());
         }, 33);
         resolve(session);
       } else if (packet.type === "state") {
         session.state = mergeState(session.state, packet.state);
+        // [seq, steps, x, y, z, vx, vy, vz]: the last of our movement messages this state played,
+        // for how many steps, and where it left us (see predict.js).
+        if (Array.isArray(packet.ack)) session.state.ack = packet.ack;
         onState?.(session.state);
       } else if (packet.type === "pong")
         session.rtt = Math.max(0, Math.round(performance.now() - packet.time));

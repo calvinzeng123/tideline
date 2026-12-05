@@ -28,14 +28,20 @@ export const roomSecret = () =>
 
 export function normalizeInput(previous, data) {
   const axis = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0);
-  return {
+  const input = {
     x: axis(data.x),
     z: axis(data.z),
     jump: !!previous?.jump || data.jump === true,
     use: !!previous?.use || data.use === true,
     sprint: data.sprint === true,
   };
+  // A client numbers its movement messages; the room tells it which one it last moved it by.
+  if (Number.isSafeInteger(data.seq) && data.seq > 0) input.seq = data.seq;
+  return input;
 }
+// The most movement messages a player can have waiting for the room's next steps.
+const QUEUED_INPUTS = 24;
+const fine = (v) => (Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : 0);
 
 function roundedCargo(cargo) {
   return cargo.map((body) =>
@@ -86,7 +92,13 @@ export class Room {
     this.onEmpty = onEmpty;
     this.peers = new Map();
     this.inputs = new Map();
+    // Movement waits here, stamped with its arrival, until the step that stands for that moment.
+    this.queued = new Map();
+    // Per player: the last movement message a step used and how many steps since it was first used.
+    this.acks = new Map();
     this.timer = null;
+    this.previous = 0;
+    this.accumulator = 0;
     this.lastCargoAt = -Infinity;
     this.lastCargoSignature = "";
     this.lastCargoRound = -1;
@@ -136,6 +148,8 @@ export class Room {
       if (!id) return;
       this.peers.delete(id);
       this.inputs.delete(id);
+      this.queued.delete(id);
+      this.acks.delete(id);
       removePlayer(this.game, id);
       if (this.peers.size === 0) {
         this.stop();
@@ -195,10 +209,14 @@ export class Room {
         return;
       }
       if (data.type === "input") {
-        this.inputs.set(id, {
-          ...normalizeInput(this.inputs.get(id), data),
-          at: now,
-        });
+        let queue = this.queued.get(id);
+        if (!queue) this.queued.set(id, (queue = []));
+        queue.push({ ...normalizeInput(null, data), at: now });
+        // A stalled room keeps the newest few; a waiting jump or use folds into the next one.
+        while (queue.length > QUEUED_INPUTS) {
+          const [first, second] = queue.splice(0, 2);
+          queue.unshift({ ...normalizeInput(first, second), at: second.at });
+        }
       } else if (
         data.type === "doubleHazards" &&
         setDoubleHazards(this.game, id, data.enabled)
@@ -221,6 +239,8 @@ export class Room {
         this.broadcast();
       } else if (data.type === "start" && startRound(this.game, id)) {
         this.inputs.clear();
+        this.queued.clear();
+        this.acks.clear();
         this.broadcast();
         this.run();
       } else if (
@@ -387,36 +407,82 @@ export class Room {
       this.sentCells[key] = cells;
     }
     const payload = encodeState(this.game, changed);
-    if (this.game.phase === "lobby" && this.lastLobbyPayload === payload)
+    // An idle lobby sends nothing new, but someone holding a direction (against a wall, say)
+    // still hears from the room: their client corrects its prediction by these states.
+    if (this.game.phase === "lobby" && this.lastLobbyPayload === payload &&
+        ![...this.inputs.values()].some((input) => input.x || input.z))
       return;
     this.lastLobbyPayload = this.game.phase === "lobby" ? payload : "";
-    for (const send of this.peers.values()) send(payload);
+    // Each player also hears which of its own movement messages this state has played and for
+    // how many steps, so its client can line the state up with its own record and replay the
+    // rest, and where that left it more finely than the centimetres everyone else gets.
+    for (const [id, send] of this.peers) {
+      const ack = this.acks.get(id),
+        p = ack && this.game.players.find((q) => q.id === id);
+      send(p ? '{"ack":[' + [ack.seq, ack.steps, p.x, p.y, p.z, p.vx, p.vy, p.vz].map(fine).join(",") + "]," + payload.slice(1) : payload);
+    }
   }
 
   run() {
     if (this.timer !== null) return;
-    let previous = Date.now(),
-      accumulator = 0;
-    this.timer = setInterval(() => {
-      const now = Date.now();
-      accumulator += Math.max(0, Math.min(0.25, (now - previous) / 1000));
-      previous = now;
-      for (const [id, input] of this.inputs)
-        if (now - input.at > 750) this.inputs.delete(id);
-      // The room drives its own bots, so every client sees the same crew.
-      if (this.botGame !== this.game) {
-        this.botGame = this.game;
-        this.driveBots = createBotController(this.game);
+    this.previous = Date.now();
+    this.accumulator = 0;
+    this.timer = setInterval(() => this.tick(), 67);
+  }
+
+  tick() {
+    const now = Date.now();
+    this.accumulator += Math.max(0, Math.min(0.25, (now - this.previous) / 1000));
+    this.previous = now;
+    for (const [id, input] of this.inputs)
+      if (now - input.at > 750) this.inputs.delete(id);
+    // The room drives its own bots, so every client sees the same crew.
+    if (this.botGame !== this.game) {
+      this.botGame = this.game;
+      this.driveBots = createBotController(this.game);
+    }
+    // The steps catch the simulation up to now. Each stands for a moment of the last interval
+    // and takes the movement that had arrived by then, so a key is held on the room's clock
+    // for as long as it was held on the player's.
+    let clock = now - this.accumulator * 1000;
+    while (this.accumulator >= STEP) {
+      this.admitInputs(clock);
+      if (this.game.players.some((p) => p.isBot)) this.driveBots(this.inputs);
+      stepGame(this.game, this.inputs);
+      this.acknowledge();
+      this.accumulator -= STEP;
+      clock += STEP * 1000;
+    }
+    this.broadcast();
+    if (this.game.phase === "result" && this.game.nextCycleIn == null)
+      this.stop();
+  }
+
+  admitInputs(clock) {
+    for (const [id, queue] of this.queued)
+      while (queue.length && queue[0].at <= clock) {
+        const next = queue.shift(),
+          held = this.inputs.get(id);
+        // A jump or use not yet taken by a step carries over to the newer message.
+        const input = { ...normalizeInput(held, next), at: next.at };
+        // A heartbeat repeating what is held changes nothing a client has to line up with:
+        // the receipt stays with the message that started the movement.
+        if (held?.seq != null && !next.jump && !next.use &&
+            next.x === held.x && next.z === held.z && next.sprint === held.sprint)
+          input.seq = held.seq;
+        this.inputs.set(id, input);
       }
-      while (accumulator >= STEP) {
-        if (this.game.players.some((p) => p.isBot)) this.driveBots(this.inputs);
-        stepGame(this.game, this.inputs);
-        accumulator -= STEP;
-      }
-      this.broadcast();
-      if (this.game.phase === "result" && this.game.nextCycleIn == null)
-        this.stop();
-    }, 67);
+  }
+
+  acknowledge() {
+    for (const id of this.peers.keys()) {
+      const seq = this.inputs.get(id)?.seq,
+        ack = this.acks.get(id);
+      // Steps keep counting while no input is held (a cleared or expired one): they still
+      // passed on the player's clock.
+      if (seq != null && seq !== ack?.seq) this.acks.set(id, { seq, steps: 1 });
+      else if (ack) ack.steps++;
+    }
   }
 
   stop() {

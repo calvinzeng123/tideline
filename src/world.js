@@ -172,7 +172,8 @@ function createActors(scene, camera, map, canvas) {
         avatars.set(p.id, a);
       }
       desired.set(p.x, p.y, p.z);
-      const alpha = 1 - Math.exp(-step * (p.id === selfId ? 25 : 15));
+      // A predicted self is already smooth and current: follow it exactly.
+      const alpha = p.predicted ? 1 : 1 - Math.exp(-step * (p.id === selfId ? 25 : 15));
       if (a.root.position.distanceToSquared(desired) > 9)
         a.root.position.copy(desired);
       else a.root.position.lerp(desired, alpha);
@@ -664,7 +665,9 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     renderer.resetState();
     renderer.dispose();
   }
-  return { resize, setQuality, update, dispose, ready:baseReady };
+  // The client's copy of the ground-collapse plan, for predicting where the ground holds.
+  const faultPlan = () => fault?.plan ?? null;
+  return { resize, setQuality, update, dispose, faultPlan, ready:baseReady };
 }
 
 function createAirWorld(canvas, seed, quality, flight) {

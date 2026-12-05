@@ -154,6 +154,31 @@ function orient(b, dt) {
     b.rz = 0;
   }
 }
+// A client's copy of a panel carries its angles and size, not the frame they make (the frame is
+// hidden from JSON). Rebuild it, reading the angles in the XYZ order orient() writes them in,
+// so a client can work out standing on the panel. Returns null for a copy too broken to frame.
+export function framedPanel(b) {
+  if (b?.kind !== "panel" || b.axes) return b;
+  const { rx, ry, rz, width, height, depth } = b;
+  if (![b.x, b.y, b.z, rx, ry, rz, width, height, depth].every(Number.isFinite)) return null;
+  const a = Math.cos(rx),
+    s = Math.sin(rx),
+    c = Math.cos(ry),
+    d = Math.sin(ry),
+    e = Math.cos(rz),
+    f = Math.sin(rz);
+  return {
+    ...b,
+    radius: Number.isFinite(b.radius) ? b.radius : Math.hypot(width, height, depth) / 2,
+    axes: [
+      [c * e, a * f + s * e * d, s * f - a * e * d],
+      [-c * f, a * e - s * f * d, s * e + a * f * d],
+      [d, -s * c, a * c],
+    ],
+    half: [width / 2, height / 2, depth / 2],
+  };
+}
+
 function nearest(b, x, y, z) {
   const off = [x - b.x, y - b.y, z - b.z],
     loc = b.axes.map((a) => dot(a, off));
@@ -405,6 +430,9 @@ export function settleRubble(game, b) {
     grid = new Map();
     rubbleGrids.set(game.rubble, grid);
   }
+  indexRubble(grid, b);
+}
+function indexRubble(grid, b) {
   const r = b.radius + 0.5;
   for (let x = cell(b.x - r); x <= cell(b.x + r); x++)
     for (let z = cell(b.z - r); z <= cell(b.z + r); z++) {
@@ -429,9 +457,14 @@ export function releaseUnsupportedRubble(game) {
 }
 
 export function nearbyRubble(game, x, z) {
-  return (
-    rubbleGrids.get(game.rubble)?.get(bucketKey(cell(x), cell(z))) ?? empty
-  );
+  let grid = rubbleGrids.get(game.rubble);
+  if (!grid && game.rubble?.length) {
+    // A client's copy arrives as a plain array: index it once, the first time it is walked on.
+    grid = new Map();
+    for (const b of game.rubble) indexRubble(grid, b);
+    rubbleGrids.set(game.rubble, grid);
+  }
+  return grid?.get(bucketKey(cell(x), cell(z))) ?? empty;
 }
 
 export function rockOnRubble(game, rock) {

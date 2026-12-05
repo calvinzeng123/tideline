@@ -2,6 +2,7 @@ import { flightTime, pressureLabel } from "./pressure.js";
 import { moodFor } from "./moods.js";
 import { createSelfPredictor } from "./predict.js";
 const predictor = createSelfPredictor();
+let predictionFault = false;
 import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
 import { itemById } from "./items.js";
 import { shopHtml, shopAction, currentLoadout } from "./shop.js";
@@ -1467,7 +1468,23 @@ function tick(now) {
   }
   input.view.overview = following && overview;
   // Online, your own character moves with your keys right away (see predict.js).
-  const shown = session.code ? predictor.apply(state, session.id, move, dt, (session.rtt || 0) / 2000 + 0.067) : state;
+  let shown = state;
+  if (session.code) {
+    try {
+      shown = predictor.apply(state, session.id, {
+        sent: session.sent,
+        now: performance.now(),
+        rtt: session.rtt || 0,
+        map: currentMap(state),
+        plan: world.faultPlan?.() ?? null,
+      }, dt);
+    } catch (error) {
+      // A fault in the prediction must never stop the frame loop: show the room's word instead.
+      predictor.reset();
+      if (!predictionFault) console.error("prediction", error);
+      predictionFault = true;
+    }
+  }
   world.update(
     dt,
     shown,

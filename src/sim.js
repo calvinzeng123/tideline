@@ -825,38 +825,7 @@ function movePlayer(
   if (glides(p) && p.vy < -2.2) p.vy = -2.2;
   const previousFeet = p.y;
   p.y += p.vy * dt;
-  let floor = game.cabin ? cabinWalkHeight(game.cabin,p.x,p.z,previousFeet) : broken ? -Infinity :
-    map.walkHeight?.(p.x, p.z, previousFeet, game.destroyed) ??
-    map.groundHeight(p.x, p.z);
-  if (!broken && p.vy <= 0)
-    for (const block of game.debris) {
-      if (block.kind !== "panel") continue;
-      const top = panelSurfaceAt(block, p.x, p.z);
-      if (top != null && previousFeet >= top - 0.14)
-        floor = Math.max(floor, top);
-    }
-  if (!broken && p.vy <= 0 && game.rubble?.length) {
-    for (const block of nearbyRubble(game, p.x, p.z)) {
-      const top = panelSurfaceAt(block, p.x, p.z);
-      if (top != null && previousFeet >= top - 0.38)
-        floor = Math.max(floor, top);
-    }
-  }
-  if (game.flight && previousFeet < FLIGHT_DECK_Y - .08) floor = -Infinity;
-  const roof = game.cabin ? cabinCeilingAt(game.cabin,p.x,p.z) : broken ? null : map.roofHeight(p.x, p.z, game.destroyed);
-  if (roof != null) {
-    if (previousFeet >= roof - 0.025 && p.vy <= 0)
-      floor = Math.max(floor, roof);
-    else if (
-      p.vy > 0 &&
-      previousFeet < roof - 0.18 &&
-      p.y + 1.72 > roof - 0.18
-    ) {
-      p.y = Math.max(floor, roof - 0.18 - 1.72);
-      p.vy = 0;
-    }
-  }
-  p.grounded = p.y <= floor + 0.018 && p.vy <= 0;
+  const floor = settleFeet(game, p, previousFeet, broken);
   if (game.phase === "impact" && p.y - floor > 2) p.stormFall = true;
   if (p.grounded) {
     if (
@@ -898,6 +867,110 @@ function movePlayer(
     if (Number.isFinite(floor) && p.grounded) p.y = floor;
     p.vx = p.vy = p.vz = 0;
     return cause ?? "collision";
+  }
+}
+
+// After a vertical move: what the feet stand on (ground or a floor, a fallen panel, a roof
+// already under them), whether they are on it, and a head stopped by a ceiling on the way up.
+function settleFeet(game, p, previousFeet, broken) {
+  const map = game.map;
+  let floor = game.cabin ? cabinWalkHeight(game.cabin,p.x,p.z,previousFeet) : broken ? -Infinity :
+    map.walkHeight?.(p.x, p.z, previousFeet, game.destroyed) ??
+    map.groundHeight(p.x, p.z);
+  if (!broken && p.vy <= 0)
+    for (const block of game.debris ?? []) {
+      if (block.kind !== "panel") continue;
+      const top = panelSurfaceAt(block, p.x, p.z);
+      if (top != null && previousFeet >= top - 0.14)
+        floor = Math.max(floor, top);
+    }
+  if (!broken && p.vy <= 0 && game.rubble?.length) {
+    for (const block of nearbyRubble(game, p.x, p.z)) {
+      const top = panelSurfaceAt(block, p.x, p.z);
+      if (top != null && previousFeet >= top - 0.38)
+        floor = Math.max(floor, top);
+    }
+  }
+  if (game.flight && previousFeet < FLIGHT_DECK_Y - .08) floor = -Infinity;
+  const roof = game.cabin ? cabinCeilingAt(game.cabin,p.x,p.z) : broken ? null : map.roofHeight(p.x, p.z, game.destroyed);
+  if (roof != null) {
+    if (previousFeet >= roof - 0.025 && p.vy <= 0)
+      floor = Math.max(floor, roof);
+    else if (
+      p.vy > 0 &&
+      previousFeet < roof - 0.18 &&
+      p.y + 1.72 > roof - 0.18
+    ) {
+      p.y = Math.max(floor, roof - 0.18 - 1.72);
+      p.vy = 0;
+    }
+  }
+  p.grounded = p.y <= floor + 0.018 && p.vy <= 0;
+  return floor;
+}
+
+// One step of a client's own footwork, so its character answers the keys at once while the
+// room's verdict is still a round trip away. It repeats movePlayer for a free, living player
+// and leaves out what only the room decides: weather, blows, items, cargo and other players.
+// `game` is the world the player is in; `machinery` is the cabin's pose this step, if any.
+export function predictStep(game, p, input, dt = STEP, machinery = null) {
+  const unsupported = lostAt(game, p.x, p.z);
+  if (unsupported) p.grounded = false;
+  const surface = waterHeightAt(game.hazard, p.x, p.z);
+  const wet = unsupported || game.cabin ? 0 : clamp((surface - p.y) / 1.4, 0, 1);
+  let x = Number(input?.x),
+    z = Number(input?.z);
+  if (!Number.isFinite(x)) x = 0;
+  if (!Number.isFinite(z)) z = 0;
+  if (p.stun > 0) {
+    p.stun = Math.max(0, p.stun - dt);
+    x = z = 0;
+  }
+  const length = Math.max(1, Math.hypot(x, z));
+  x /= length;
+  z /= length;
+  const speed = (input?.sprint ? 6.2 : 4.5) * (1 - 0.46 * wet) * speedFactor(p, game);
+  p.intent = Math.round(Math.hypot(x, z) * speed * 100) / 100;
+  const traction = wet > 0.4 ? 2.4 : p.grounded ? 9 : (x || z) ? 5.8 : 0.9,
+    grip = 1 - Math.exp(-traction * dt);
+  const oldDriftX = p.driftX || 0, oldDriftZ = p.driftZ || 0;
+  let steerX = p.vx - oldDriftX, steerZ = p.vz - oldDriftZ;
+  steerX += (x * speed - steerX) * grip;
+  steerZ += (z * speed - steerZ) * grip;
+  p.vx = steerX;
+  p.vz = steerZ;
+  if (game.flight) {
+    const decay = Math.exp(-dt * (p.grounded ? 1.5 : 0.6));
+    p.driftX = oldDriftX * decay;
+    p.driftZ = oldDriftZ * decay;
+    if (game.cabin && machinery) {
+      const load = (p.grounded ? .83 : 1) * dt;
+      const breach = cabinAirflow(game.cabin, p.x, p.y, p.z);
+      p.driftX += (machinery.ax + breach.ax) * load;
+      p.driftZ += (machinery.az + breach.az) * load;
+    }
+    p.vx = steerX + p.driftX;
+    p.vz = steerZ + p.driftZ;
+  }
+  if (x * x + z * z > 0.015) p.yaw = Math.atan2(x, z);
+  p.jumpBuffer = input?.jump ? 0.13 : Math.max(0, (p.jumpBuffer || 0) - dt);
+  p.coyote = p.grounded ? 0.085 : Math.max(0, (p.coyote || 0) - dt);
+  if (p.jumpBuffer > 0 && p.coyote > 0) {
+    p.vy = 5.5 * jumpFactor(p);
+    p.grounded = false;
+    p.jumpBuffer = p.coyote = 0;
+  }
+  constrainHorizontal(game, p, p.x + p.vx * dt, p.z + p.vz * dt);
+  const broken = lostAt(game, p.x, p.z);
+  const inertialLift = game.cabin && machinery ? machinery.ay : 0;
+  p.vy += (-G * gravityFactor(p) + inertialLift + (broken ? 0 : wet * ((floats(p) ? 19 : 14.6) - p.vy * 3.6))) * dt;
+  if (glides(p) && p.vy < -2.2) p.vy = -2.2;
+  const previousFeet = p.y;
+  p.y += p.vy * dt;
+  const floor = settleFeet(game, p, previousFeet, broken);
+  if (p.grounded) {
+    p.y = floor;
+    p.vy = 0;
   }
 }
 
