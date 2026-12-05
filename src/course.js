@@ -265,7 +265,7 @@ function tagLayout() {
   return {
     id: TAG_ID, name: "集装箱码头", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
     spawn: { x: 0, z: 2 }, lookAt: { x: 0, z: -14 }, checkpoints: [], path: [], machines: [], tower: null,
-    sharkSpawn: { x: -15, z: -9 },
+    sharkSpawn: { x: 4.8, z: 15 },
     blocks: [
       span("floor", -17, 17, -17, 17, T, { tone: "pier" }),
       box(-10, -10, 7, 2.4, C, 0), box(10, -10, 7, 2.4, C, 1), box(-10, 10, 7, 2.4, C, 2), box(10, 10, 7, 2.4, C, 3),
