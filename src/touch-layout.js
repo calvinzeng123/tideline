@@ -3,6 +3,7 @@ export const touchControls = {
   jump: { label: "跳跃", icon: "jump", base: 60, min: 75, max: 160 },
   door: { label: "交互键", icon: "enter", base: 58, min: 80, max: 160 },
   map: { label: "小地图", icon: "grid", base: 72, min: 80, max: 155 },
+  item: { label: "道具键", icon: "bag", base: 62, min: 75, max: 160 },
 };
 
 const presets = {
@@ -11,12 +12,14 @@ const presets = {
     jump: [0.965, 0.94],
     door: [0.735, 0.85],
     map: [0.965, 0.72],
+    item: [0.6, 0.6],
   },
   landscape: {
     stick: [0.025, 0.945],
     jump: [0.98, 0.91],
     door: [0.82, 0.82],
     map: [0.978, 0.49],
+    item: [0.79, 0.48],
   },
 };
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));

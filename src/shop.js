@@ -23,8 +23,8 @@ function itemCard(item, wallet) {
   const count = wallet.items[item.id] || 0,
     carried = wallet.item === item.id;
   return (
-    '<article class="shop-card' + (carried ? " active" : "") + '"><span class="item-icon">' + item.icon + "</span><strong>" + esc(item.name) +
-    (count ? ' <em>×' + count + "</em>" : "") + "</strong><small>" + esc(item.blurb) + '</small><div class="shop-buttons">' +
+    '<article class="shop-card item-card' + (carried ? " active" : "") + '"><span class="item-icon">' + item.icon + '</span><div class="item-text"><strong>' + esc(item.name) +
+    (count ? ' <em>×' + count + "</em>" : "") + (carried ? ' <i class="carry-tag">已带上</i>' : "") + "</strong><small>" + esc(item.blurb) + '</small></div><div class="shop-buttons">' +
     '<button class="button secondary" data-action="shop-buy-item" data-id="' + item.id + '"' + (wallet.points < item.price ? " disabled" : "") + ">买 · " + item.price + "</button>" +
     (count ? (carried ? '<button class="button secondary" data-action="shop-carry" data-id="">不带</button>' : '<button class="button primary" data-action="shop-carry" data-id="' + item.id + '">带上</button>') : "") +
     "</div></article>"
@@ -33,13 +33,15 @@ function itemCard(item, wallet) {
 
 export function shopHtml(tab = "skins") {
   const wallet = loadWallet();
+  const carried = ITEMS.find((i) => i.id === wallet.item);
   const head =
-    '<div class="shop-head"><span class="shop-points">' + wallet.points + ' 积分</span><span class="shop-earned">累计获得 ' + wallet.earned +
-    '</span><div class="shop-tabs" role="tablist"><button role="tab" data-action="shop-tab" data-id="skins" aria-selected="' + (tab === "skins") +
+    '<div class="shop-head"><div class="shop-wallet"><span class="shop-points">' + wallet.points + ' <small>积分</small></span><span class="shop-earned">累计获得 ' + wallet.earned +
+    '</span></div><div class="shop-carry">' + (carried ? '<span class="item-icon">' + carried.icon + '</span>本回合带：<b>' + esc(carried.name) + "</b> ×" + (wallet.items[carried.id] || 0) : "本回合没带道具") +
+    '</div><div class="shop-tabs segmented" role="tablist"><button role="tab" data-action="shop-tab" data-id="skins" aria-selected="' + (tab === "skins") +
     '">人物</button><button role="tab" data-action="shop-tab" data-id="items" aria-selected="' + (tab === "items") + '">道具</button></div></div>';
   const note = tab === "skins"
     ? '<p class="shop-note">撑到回合结束就能拿积分，回合越靠后、最后一个站着，拿得越多。</p>'
-    : '<p class="shop-note">每回合带一件，场上按 <kbd>Q</kbd>（手机点道具键）使用，用掉一件扣一件。</p>';
+    : '<p class="shop-note">每回合带一件，场上按 <kbd>Q</kbd> 或点道具键使用，用掉一件扣一件。</p>';
   const body = tab === "skins"
     ? '<div class="shop-grid">' + SKINS.map((s) => skinCard(s, wallet)).join("") + "</div>"
     : [...new Set(ITEMS.map((i) => i.cat))].map((cat) => '<h4 class="shop-cat">' + cat + '</h4><div class="shop-grid">' + ITEMS.filter((i) => i.cat === cat).map((i) => itemCard(i, wallet)).join("") + "</div>").join("");

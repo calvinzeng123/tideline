@@ -1262,7 +1262,11 @@ function updateHUD() {
   const shove = shoves(state.course?.id) && state.course.runners?.[own.id] && !state.course.runners[own.id].out &&
     own.space === "field" && state.phase === "impact";
   $("#use-item").hidden = !usable && !shove;
-  $("#use-item span").textContent = shove ? "✋" : itemDef?.icon || "";
+  $("#use-item .use-icon").textContent = shove ? "✋" : itemDef?.icon || "";
+  $("#use-item .use-name").textContent = shove ? "推人" : itemDef?.name || "";
+  // How many of the carried item are left at home after this one.
+  const stock = !shove && own.item ? loadWallet().items[own.item] || 0 : 0;
+  $("#use-item .use-count").textContent = stock > 1 ? "×" + stock : "";
   $("#use-item").setAttribute("aria-label", shove ? "推人" : "使用道具：" + (itemDef?.name || ""));
   $("#item-hint").hidden = !usable && !shove;
   $("#item-hint > span").textContent = shove ? "推人" : itemDef ? "使用" + itemDef.name : "";

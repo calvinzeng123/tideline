@@ -1,4 +1,5 @@
 const paths = {
+  bag: '<path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2M9 13h6"/>',
   radio: '<path d="M8 11h8v10H8zM10 11l5-8m-4 12h2m-7-8a6 6 0 0 0 0 6m12-6a6 6 0 0 1 0 6M3 5a10 10 0 0 0 0 10m18-10a10 10 0 0 1 0 10"/>',
   qr: '<rect x="3" y="3" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><rect x="3" y="15" width="6" height="6"/><path d="M13 13h3v3h-3zm6 1h2v4h-3v3h-4v-2m-4-8h3"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',

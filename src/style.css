@@ -2366,20 +2366,6 @@ dialog p.setup-note {
 #watch-list small { font-size: 11px; color: var(--muted); }
 .watch-hp { display: block; height: 4px; background: #2a3532; }
 .watch-hp i { display: block; height: 100%; background: linear-gradient(90deg, #ff6a55, var(--lime)); }
-#use-item {
-  pointer-events: auto;
-  position: absolute;
-  width: 50px;
-  height: 50px;
-  right: max(96px, calc(env(safe-area-inset-right) + 72px));
-  bottom: max(96px, calc(env(safe-area-inset-bottom) + 72px));
-  border-radius: 50%;
-  border: 1px solid #f4d35e;
-  background: #2b2310b3;
-  color: #ffe28a;
-  font-size: 20px;
-  touch-action: none;
-}
 #use-item[hidden] { display: none; }
 #item-hint[hidden] { display: none; }
 #points-badge { color: var(--lime); font-weight: 700; }
@@ -2731,4 +2717,112 @@ dialog p.setting-note { font-size: 12px; color: #7f8e85; margin: 8px 0 4px; }
   #modal:has(.settings-grid) h2 { font-size: 20px; margin: 4px 0 10px; }
   .setting-group .setting-row { padding: 6px 0; }
   .segmented button { min-height: 30px; min-width: 44px; padding: 2px 8px; }
+}
+
+/* The item key: a labelled slot. On a desktop it sits beside the minimap with its Q key;
+   on touch screens it is a round key placed by the touch layout like jump and the door. */
+#use-item {
+  pointer-events: auto;
+  position: absolute;
+  z-index: 6;
+  right: max(148px, calc(env(safe-area-inset-right) + 140px));
+  bottom: max(27px, env(safe-area-inset-bottom));
+  width: 68px;
+  height: 68px;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  align-items: center;
+  padding: 6px 4px 5px;
+  border-radius: 10px;
+  border: 1px solid #f4d35e;
+  background: radial-gradient(circle at 50% 35%, #4a3a12d9, #1d1709d9 70%);
+  box-shadow: 0 0 0 3px #f4d35e22, 0 6px 18px #0007;
+  color: #ffe28a;
+  cursor: pointer;
+  touch-action: none;
+  animation: item-ready 1.6s ease-in-out infinite;
+}
+#use-item .use-icon { font-size: 26px; line-height: 1; }
+#use-item .use-name { font-size: 11px; font-weight: 700; color: #fff3c4; white-space: nowrap; }
+#use-item kbd {
+  position: absolute; top: -8px; left: -8px; min-width: 20px; height: 20px; padding: 0 4px;
+  display: grid; place-items: center; border-radius: 4px; font-size: 11px;
+  background: #f4d35e; color: #1d1709; border: 0;
+}
+#use-item .use-count {
+  position: absolute; top: -7px; right: -7px; font-style: normal; font-size: 11px; font-weight: 700;
+  padding: 1px 5px; border-radius: 999px; background: #0e1512; border: 1px solid #f4d35e88; color: #ffe28a;
+}
+#use-item .use-count:empty { display: none; }
+#use-item:hover { background: radial-gradient(circle at 50% 35%, #6a5318e6, #2a200be6 70%); }
+#use-item:active { transform: scale(.94); }
+@keyframes item-ready { 50% { box-shadow: 0 0 0 6px #f4d35e14, 0 6px 18px #0007; } }
+body.observing:not(.on-tower) #use-item { display: none; }
+@media (pointer: coarse) {
+  #use-item {
+    left: var(--item-left); top: var(--item-top); right: auto; bottom: auto;
+    width: var(--item-size); height: var(--item-size);
+    border-radius: 50%; padding: 0; grid-template-rows: auto auto; align-content: center; gap: 0;
+  }
+  #use-item kbd { display: none; }
+  #use-item .use-icon { font-size: calc(var(--item-size) * .36); }
+  #use-item .use-name { font-size: 10px; }
+  #use-item .use-count { top: -4px; right: -4px; }
+}
+
+/* Shop, reworked: a wide sheet whose wallet, carried item and tabs stay pinned on top;
+   items are compact rows of icon, text and buttons, so many fit on one screen. */
+#modal:has(.shop-head) { width: min(880px, calc(100vw - 24px)); max-width: none; padding-top: 14px; }
+#modal:has(.shop-head) h2 { font-size: 22px; margin: 0 0 8px; }
+.shop-head {
+  position: sticky; top: -14px; z-index: 2; margin: 0 -26px 4px; padding: 10px 26px;
+  display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap;
+  background: #17201ef2; border-bottom: 1px solid var(--line);
+}
+.shop-wallet { display: grid; line-height: 1.1; }
+.shop-points { font: 800 26px var(--display); color: var(--lime); }
+.shop-points small { font-size: 14px; }
+.shop-carry {
+  display: flex; align-items: center; gap: 6px; font-size: 13px; color: #cdd7cf;
+  padding: 5px 10px; border: 1px dashed #f4d35e66; background: #2b23101f;
+}
+.shop-carry .item-icon { font-size: 18px; }
+.shop-carry b { color: #ffe28a; }
+.shop-tabs.segmented { margin-left: auto; }
+.shop-tabs.segmented button { border: 0; min-width: 64px; padding: 4px 14px; }
+.shop-tabs.segmented button[aria-selected="true"] { background: var(--lime); color: #0e1512; font-weight: 700; }
+.shop-note { margin: 6px 0 4px; }
+.shop-cat { margin: 12px 0 6px; font-size: 13px; color: var(--lime); }
+.shop-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.shop-card .swatch { height: 40px; }
+.shop-grid:has(.item-card) { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.shop-card.item-card {
+  grid-template-columns: 44px 1fr auto; align-items: center; gap: 10px; padding: 8px 10px;
+}
+.item-card .item-icon {
+  width: 44px; height: 44px; display: grid; place-items: center; font-size: 24px;
+  border: 1px solid #f4d35e55; border-radius: 8px; background: #2b23104d;
+}
+.item-card .item-text { display: grid; gap: 2px; min-width: 0; }
+.item-card small { min-height: 0; line-height: 1.35; }
+.item-card .shop-buttons { flex-direction: column; flex-wrap: nowrap; }
+.item-card .button { min-height: 30px; font-size: 12px; white-space: nowrap; }
+.carry-tag { font-style: normal; font-size: 11px; color: #0e1512; background: var(--lime); padding: 0 5px; margin-left: 2px; }
+@media (max-width: 600px) {
+  .shop-head { margin: 0 -18px 4px; padding: 8px 18px; }
+  .shop-carry { order: 3; flex-basis: 100%; }
+  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shop-grid:has(.item-card) { grid-template-columns: 1fr; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #modal:has(.shop-head) { padding: 8px 16px 12px; max-height: calc(100dvh - 12px); }
+  #modal:has(.shop-head) .modal-top { float: right; border: 0; margin: 0; padding: 0; }
+  #modal:has(.shop-head) .modal-top > span { display: none; }
+  #modal:has(.shop-head) h2 { font-size: 18px; margin: 2px 0 4px; }
+  .shop-head { top: -8px; margin: 0 -16px 2px; padding: 6px 16px; }
+  .shop-points { font-size: 20px; }
+  .shop-note { font-size: 12px; margin: 4px 0 0; }
+  .shop-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .shop-grid:has(.item-card) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
