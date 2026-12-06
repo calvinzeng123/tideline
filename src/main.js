@@ -14,7 +14,7 @@ import {HAZARD_VARIANTS} from "./disasters.js";
 import {FAULT_COLLAPSE, practiceFields} from "./practice-fields.js";
 import "./style.css";
 import "./glass.css";
-import { mountGlass } from "./glass.js";
+import { mountGlass, mountGlassTabs } from "./glass.js";
 import { icon, drawIcons } from "./icons.js";
 import { scenarios, scenarioById } from "./catalog.js";
 import { openSession } from "./network.js";
@@ -89,6 +89,7 @@ let touchLayout = loadTouchLayout(read("touch-layout-v1", "{}"));
 let releaseTouchEditor, touchReturn;
 applyTouchLayout(touchLayout);
 mountGlass();
+mountGlassTabs();
 $("#use-item").addEventListener("click", (e) => {
   if (e.currentTarget.classList.contains("empty")) toggleItemBar(true);
 });
