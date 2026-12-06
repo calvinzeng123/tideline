@@ -13,6 +13,8 @@ import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame, win
 import {HAZARD_VARIANTS} from "./disasters.js";
 import {FAULT_COLLAPSE, practiceFields} from "./practice-fields.js";
 import "./style.css";
+import "./glass.css";
+import { mountGlass } from "./glass.js";
 import { icon, drawIcons } from "./icons.js";
 import { scenarios, scenarioById } from "./catalog.js";
 import { openSession } from "./network.js";
@@ -86,6 +88,7 @@ let toastTimer = 0,
 let touchLayout = loadTouchLayout(read("touch-layout-v1", "{}"));
 let releaseTouchEditor, touchReturn;
 applyTouchLayout(touchLayout);
+mountGlass();
 $("#use-item").addEventListener("click", (e) => {
   if (e.currentTarget.classList.contains("empty")) toggleItemBar(true);
 });
