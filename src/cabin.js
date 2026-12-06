@@ -36,8 +36,10 @@ const PARTITION_BLOCKS = CABIN_PARTITIONS.flatMap(z => [-1,1].map(side => ({
   x:side*(PARTITION_GAP+W)/2, z, w:W-PARTITION_GAP, d:PARTITION_DEPTH, h:9,
 })));
 export const CABIN_LOOSE_SHAPES = {
-  case:{w:.76,h:.48,d:.50}, cart:{w:.67,h:1.05,d:.85},
+  case:{w:.76,h:.48,d:.50}, cart:{w:.67,h:1.05,d:.85}, bin:{w:1.05,h:.62,d:.82},
 };
+// The last seconds of a ride: whole overhead lockers tear loose and ram people towards the doors.
+export const RUSH_SECONDS = 10;
 const neighbors = CABIN_PANELS.map(p => CABIN_PANELS.filter(q =>
   Math.abs(p.row-q.row)+Math.abs(p.col-q.col)===1).map(q=>q.id));
 export const cabinNeighbors = id => neighbors[id] ?? [];
@@ -67,7 +69,7 @@ export function cabinHandleAt(cabin,p) {
   return best;
 }
 // A cycle-ride grip: this many seconds of strain on the rail, then the hand slips briefly.
-export const GRIP_SECONDS = 4.5, GRIP_REST_SECONDS = 0.8;
+export const GRIP_SECONDS = 3, GRIP_REST_SECONDS = 1;
 export const cabinDoorOpen = (cabin,id) => Boolean(cabin?.open?.some(e=>e.id===id && cabin.t>=e.at));
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const phase = (seed,n) => ((Math.imul(seed^n,2654435761)>>>0)/4294967296)*2*Math.PI;
@@ -203,6 +205,7 @@ export function updateCabin(game,dt) {
     pose.ax*=c.gain; pose.az*=c.gain; pose.ay*=c.gain;
     throwLuggage(c,game.elapsed,pressure);
   }
+  rushBins(c,game);
   for(const body of c.loose) stepLoose(c,body,pose,dt);
   c.loose=c.loose.filter(b=>b.y>CABIN_Y-18);
   return pose;
@@ -294,6 +297,35 @@ function throwLuggage(c,elapsed,pressure){
   c.loose.push({id:++state.serial,kind:cart ? "cart" : "case",x:side*(cart ? .6 : 2.3),y:CABIN_Y+(cart ? shape.h/2+.02 : 2.42),z:bay.z,
     vx:-side*(cart ? 3.4 : 2.6),vy:cart ? 0 : .6,vz:(state.serial%2 ? 1 : -1)*(1.2+2*pressure),yaw:state.serial*.71,rz:0,spin:side*2.4,locked:false});
 }
+// Each locker is launched downwind of its target, so the hit carries the victim towards
+// the open door; they come faster and in pairs as the clock runs out.
+function rushBins(c,game){
+  const left=game.remaining;
+  if(!(left>0 && left<=RUSH_SECONDS)) return;
+  const state=spills.get(c) ?? {next:2.5,serial:100};
+  spills.set(c,state);
+  state.rush ??= game.elapsed+.4;
+  if(game.elapsed<state.rush) return;
+  const k=1-left/RUSH_SECONDS;
+  state.rush=game.elapsed+1.6-1.0*k;
+  const victims=game.players.filter(p=>p.alive && !p.spectating && p.space!=="safe" &&
+    Math.abs(p.x)<W && Math.abs(p.z)<CABIN_LENGTH/2 && p.y>CABIN_Y-.3 && p.y<CABIN_Y+1);
+  for(let n=0;n<Math.min(victims.length,k>.7 ? 2 : 1);n++){
+    const p=victims[(state.serial+n)%victims.length];
+    const air=cabinAirflow(c,p.x,p.y,p.z);
+    let dx=air.strength>1e-3 ? air.ax/air.strength : -Math.sign(p.x)||1, dz=air.strength>1e-3 ? air.az/air.strength : 0;
+    const len=Math.hypot(dx,dz)||1; dx/=len; dz/=len;
+    const x=clamp(p.x-dx*1.1,-W+.25,W-.25), z=clamp(p.z-dz*1.1,-CABIN_LENGTH/2+.6,CABIN_LENGTH/2-.6);
+    const speed=6.5+3.5*k;
+    c.loose.push({id:++state.serial,kind:"bin",ram:true,x,y:CABIN_Y+1.72,z,
+      vx:dx*speed,vy:-.4,vz:dz*speed,yaw:Math.atan2(dx,dz),rz:0,spin:(state.serial%2 ? 1 : -1)*1.6,locked:false});
+  }
+  while(c.loose.length>26){
+    const old=c.loose.findIndex(b=>!b.locked);
+    if(old<0) break;
+    c.loose.splice(old,1);
+  }
+}
 export function cabinBodyContact(c,p) {
   for(const b of c.loose) {
     if(b.locked) continue;
@@ -305,9 +337,11 @@ export function cabinBodyContact(c,p) {
     const approach=(b.vx-p.vx)*nx+(b.vz-p.vz)*nz;
     const speed=Math.max(0,approach,-b.vy*.56);
     if(speed<.7)continue;
-    const fraction=b.kind==="cart"?.76:.40;
+    const fraction=b.kind==="cart"?.76:b.kind==="bin"?.5:.40;
     return {key:"loose-"+b.id, body:b, vx:nx*(.28+speed*fraction),vz:nz*(.28+speed*fraction),
-      vy:Math.min(1.7,speed*.19),damage:Math.max(0,speed-2.8)*(b.kind==="cart"?2.8:1.1)};
+      vy:Math.min(1.7,speed*.19),damage:Math.max(0,speed-2.8)*(b.kind==="cart"?2.8:1.1),
+      // A ramming locker tears a hand off the rail.
+      ...(b.ram ? {release:true, stun:.35} : {})};
   }
   return null;
 }

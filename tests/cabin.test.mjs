@@ -147,7 +147,7 @@ test("standing still dies once the doors blow, while a passenger who reads the w
       for (let i = 0; i < 42 * 60 + 2 && game.phase === "impact"; i++) {
         if (active && player.alive) {
           const want = calmRail(game.cabin);
-          if (want !== rail) { rail = want; toggleCabinHold(game, player.id, false); park(player, rail); toggleCabinHold(game, player.id, true); }
+          if (want !== rail || (player.holdPanel == null && !(player.gripRest > 0))) { rail = want; toggleCabinHold(game, player.id, false); park(player, rail); toggleCabinHold(game, player.id, true); }
         }
         stepGame(game, new Map());
         if (player.elimination) break;
@@ -296,4 +296,29 @@ test("letting go and grabbing again does not refresh a tired grip; time off the 
   p.gripTime = GRIP_SECONDS * 0.8;
   for (let i = 0; i < 2 / STEP; i++) { keep(g); stepGame(g, new Map()); }
   assert.ok(p.gripTime < GRIP_SECONDS * 0.8 - 1.5, "recovered to " + p.gripTime.toFixed(2));
+});
+
+test("in the last ten seconds overhead lockers rain down, more and more, and tear a held hand off the rail", async () => {
+  const { RUSH_SECONDS } = await import("../src/cabin.js");
+  const g = await hardRide("subway-car");
+  const p = g.players[0];
+  const door = CABIN_DOORS[0];
+  const windy = CABIN_PANELS.find((q) => q.row === door.row && Math.sign(q.x) === door.side).id;
+  g.cabin.open.push({ id: door.id, at: g.cabin.t });
+  g.elapsed = g.duration - RUSH_SECONDS - 0.5;
+  const launched = [];
+  let torn = false;
+  for (let i = 0; i < (RUSH_SECONDS + 0.4) / STEP && g.phase === "impact" && g.cabin; i++) {
+    if (p.holdPanel == null) { park(p, windy); p.gripTime = 0; p.gripRest = 0; toggleCabinHold(g, "a", true); }
+    Object.assign(p, { hp: 1e6, grace: 99, alive: true });
+    const before = p.holdPanel;
+    stepGame(g, new Map());
+    if (!g.cabin) break;
+    for (const b of g.cabin.loose) if (b.ram && !launched.some((l) => l.id === b.id)) launched.push({ id: b.id, left: g.remaining });
+    if (before != null && p.holdPanel == null && p.lastHit?.startsWith("loose-")) torn = true;
+  }
+  assert.equal(launched.filter((l) => l.left > RUSH_SECONDS).length, 0, "no lockers before the finale");
+  const early = launched.filter((l) => l.left > RUSH_SECONDS / 2).length, late = launched.length - early;
+  assert.ok(launched.length >= 8 && late > early, `lockers ${early} then ${late}`);
+  assert.ok(torn, "a locker never tore the hand off the rail");
 });

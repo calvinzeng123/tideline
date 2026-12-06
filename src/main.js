@@ -7,7 +7,7 @@ import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js
 import { itemById } from "./items.js";
 import { shopHtml, shopAction, currentLoadout } from "./shop.js";
 import { spendItem } from "./wallet.js";
-import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_DOORS, GRIP_SECONDS, cabinSection, cabinAirflow, cabinHandleAt, cabinPose } from "./cabin.js";
+import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_DOORS, GRIP_SECONDS, cabinSection, cabinAirflow, cabinHandleAt, cabinPose, RUSH_SECONDS } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
 import { CABIN_CHALLENGE, FLIGHT_CHALLENGES, isFlightChallenge, flightFrame, windSide } from "./flight.js";
 import {HAZARD_VARIANTS} from "./disasters.js";
@@ -1349,7 +1349,11 @@ function updateHUD() {
     // The subway shares the mechanic; only the words change.
     const sub=cabin.kind==="subway", door=sub ? "车门" : "舱门", part=sub ? "车厢段" : "舱段", wall=sub ? "隔断" : "隔板";
     detail=door + " " + opened + "/" + CABIN_DOORS.length + " 已开　脚下" + wind + (held ? (gripLeft != null ? "　握力 " + Math.round(gripLeft/GRIP_SECONDS*100) + "%" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : local.cabin?.hard && me.gripTime > 0.05 ? "　握力恢复中 " + Math.round((1 - me.gripTime/GRIP_SECONDS)*100) + "%" : "　双手自由"));
-    if (warning) {
+    if (phase==="impact" && local.remaining<=RUSH_SECONDS && local.remaining>0) {
+      objective="最后冲刺！头顶的行李柜整个砸下来，会把人撞向"+door+"——紧贴"+wall+"，看准再躲";
+      distance=local.remaining.toFixed(1)+" s";
+      urgent=true;
+    } else if (warning) {
       objective="这一段的"+door+"即将爆开，穿过"+wall+"中间的过道到别的"+part;
       distance=Math.max(0,warning.fall-cabin.t).toFixed(1)+" s";
       urgent=true;

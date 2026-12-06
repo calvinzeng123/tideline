@@ -416,6 +416,16 @@ function looseModel(kind,primitive,m) {
   const shape=CABIN_LOOSE_SHAPES[kind],box=new T.Group(),b=primitive.bag();
   const {w,h,d}=shape;
   const cart=kind==="cart";
+  if(kind==="bin"){
+    // A torn-off overhead locker: grey shell, cream door, hazard edge and a dangling latch.
+    b.pad("#8e979b",0,0,0,w,h,d);
+    b.box("#e9e2cf",0,-.02,d*.5,w*.94,h*.74,.03);
+    b.box("#ffcc2e",0,h*.47,d*.5,w,.07,.035);
+    b.box("#2c3438",0,-h*.3,d*.53,w*.22,.05,.03);
+    for(const x of [-1,1]) b.box("#5d676b",x*w*.49,0,0,.04,h*.96,d*.98);
+    b.finish(box,m.solid);
+    return box;
+  }
   b.pad(cart?"#b0b9b3":"#d58a3a",0,.012,0,w*.98,h*.88,d*.96);
   if(cart){
     b.box("#4d7378",0,.015,d*.48,w*.84,h*.80,.025);
