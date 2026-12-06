@@ -1069,7 +1069,7 @@ function renderWatchList(snapshot, current) {
     ? rows.map(([id, name, hp, status, y]) =>
         '<button data-action="watch" data-id="' + escapeText(id) + '" aria-pressed="' + (!overview && current?.id === id) + '"><b>' +
         escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("") +
-      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>塔台</b><small>俯看全场</small></button>'
+      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>全场</b><small>远处俯看</small></button>'
     : "<small>场上已经没有人了</small>";
 }
 function spectator(state, direction = 0) {
@@ -1252,9 +1252,10 @@ function updateHUD() {
   $("#spectate-panel").hidden = !waiting;
   document.body.classList.toggle("observing", watching);
   if (waiting) {
-    $("#observer-label").textContent = watching ? (overview ? "塔台观战" : "跟随观战") : "安全岛";
-    $("#spectate-call").textContent = watching ? (overview ? "看全场 · 拖动换角度" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
+    $("#observer-label").textContent = watching ? (overview ? "远望观战" : "跟随观战") : "安全岛";
+    $("#spectate-call").textContent = watching ? (overview ? "远处看全场 · 拖动绕场转 · 滚轮或 ＋－ 缩放" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
     $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination || Boolean(state.cycle);
+    for (const action of ["watch-in", "watch-out"]) document.querySelector('[data-action="' + action + '"]').hidden = !(watching && overview);
     for (const action of ["spectate-prev","spectate-next"]) {
       document.querySelector('[data-action="' + action + '"]').hidden = !watching;
     }
@@ -1886,6 +1887,12 @@ canvas.addEventListener("pointerup", (e) => {
   else if (!near) session.placeTrap?.(courseTools.kind, spot.x, spot.z, courseTools.auto);
 });
 canvas.addEventListener("wheel", (e) => {
+  if (input.view.overview) {
+    // The far watch point: the wheel brings it in or out.
+    e.preventDefault();
+    input.view.watchZoom = Math.max(0.35, Math.min(1.5, (input.view.watchZoom || 1) * Math.exp(e.deltaY * 0.0012)));
+    return;
+  }
   if (!wardenLocal()) return;
   e.preventDefault();
   input.view.zoom = Math.max(0.5, Math.min(2.3, (input.view.zoom || 1) * Math.exp(e.deltaY * 0.0012)));
@@ -2212,6 +2219,10 @@ document.addEventListener("click", (e) => {
       if (state && id) { spectatorTarget = id; overview = false; following = Boolean(spectator(state)); processState(state); updateHUD(); }
       break;
     }
+    case "watch-in":
+    case "watch-out":
+      input.view.watchZoom = Math.max(0.35, Math.min(1.5, (input.view.watchZoom || 1) * (action === "watch-in" ? 0.75 : 1.33)));
+      break;
     case "watch-overview":
       if (state && spectator(state)) { following = true; overview = !overview; processState(state); updateHUD(); }
       break;
