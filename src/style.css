@@ -2629,3 +2629,71 @@ body.warden .mobile-controls, body.warden .touch-controls { display: none; }
   body.warden .radar, body.warden .map-caption, body.warden #map-caption { display: none; }
 }
 #outcome-members.course-ranking { white-space: pre-line; text-align: left; font-family: var(--mono); font-size: 13px; }
+
+/* Spectating, reworked: one small strip at the top centre under the compass. The list of
+   players on the field drops down only when asked for; the result board is a slim card in
+   the same place, so the middle of the screen stays clear. */
+#spectate-panel {
+  top: calc(58px + env(safe-area-inset-top));
+  bottom: auto;
+  max-width: min(92vw, 520px);
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: #0d1716c4;
+  border-color: #9ba99855;
+}
+#spectate-panel button {
+  border-radius: 999px;
+  min-height: 26px;
+  padding: 1px 9px;
+  background: #22362fcc;
+  border-color: #8ba19866;
+}
+#spectate-panel .observer-label { display: flex; align-items: baseline; gap: 6px; padding: 0 6px; }
+#spectate-panel .observer-label small { font-size: 12px; font-weight: 700; }
+#spectate-panel .observer-label strong { font-size: 12px; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+#spectate-panel .observer-label strong:empty { display: none; }
+#watch-list {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: min(92vw, 520px);
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 5px;
+  gap: 5px;
+  border-radius: 8px;
+  background: #0d1716e0;
+  border: 1px solid #9ba99855;
+}
+#spectate-panel.roster-open #watch-list { display: flex; }
+#watch-list button { border-radius: 6px; min-width: 84px; }
+#island-outcome {
+  top: calc(58px + env(safe-area-inset-top));
+  min-width: 0;
+  width: max-content;
+  max-width: min(86vw, 380px);
+  padding: 7px 12px;
+  background: #0d1716d6;
+}
+#island-outcome h3 { font-size: 16px; margin: 3px 0; }
+#outcome-members { font-size: 12px; }
+#outcome-members.course-ranking { font-size: 12px; }
+#outcome-points { font-size: 13px; margin-top: 3px; }
+.outcome-head small { font-size: 10px; }
+.outcome-head strong { font-size: 11px; }
+@media (pointer: coarse) and (orientation: portrait) {
+  #spectate-panel, #island-outcome { top: calc(64px + env(safe-area-inset-top)); bottom: auto; }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  #spectate-panel, #island-outcome { top: calc(52px + env(safe-area-inset-top)); max-width: 46vw; }
+  #island-outcome h3 { font-size: 14px; }
+  #outcome-members, #outcome-members.course-ranking { font-size: 11px; }
+}

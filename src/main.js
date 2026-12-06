@@ -694,13 +694,12 @@ function processState(next) {
   settleItemUse(next, own);
   // Once a knocked-out responder reaches the outpost gallery, cut to the live field.
   const outKey = own?.spectating && own.elimination && next.mapKind === "field" ? next.round + "/" + own.elimination.elapsed : "";
-  const towerRound = !isCabinRide(next.flight);
+  // Knocked out, everyone starts on the lookout tower; following a player is a choice.
+  const towerRound = true;
   if (outKey && outKey !== autoFollowed && (towerRound || spectator(next))) {
     autoFollowed = outKey;
     following = true;
-    // Lifted onto the watch tower by the field, 45 degrees down onto the action. Inside a
-    // closed cabin there is nothing to see from outside, so there we ride along with someone.
-    overview = !isCabinRide(next.flight);
+    overview = true;
   }
   // A knocked-out player never sits on the far safe island during a round: they keep watching live.
   if (own?.spectating && next.mapKind === "field" && !following && (towerRound || spectator(next))) {
@@ -1068,7 +1067,7 @@ function updateDamage(me) {
   lastHp = me.hp;
 }
 // Everyone still on the field, live: health, height and status. Click to follow, or view all.
-let watchListKey = "";
+let watchListKey = "", rosterOpen = false;
 function renderWatchList(snapshot, current) {
   const field = snapshot.players.filter((p) => p.space === "field" && !p.spectating);
   const rows = field.map((p) => {
@@ -1082,8 +1081,7 @@ function renderWatchList(snapshot, current) {
   $("#watch-list").innerHTML = rows.length
     ? rows.map(([id, name, hp, status, y]) =>
         '<button data-action="watch" data-id="' + escapeText(id) + '" aria-pressed="' + (!overview && current?.id === id) + '"><b>' +
-        escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("") +
-      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>瞭望塔</b><small>上塔看全场</small></button>'
+        escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("")
     : "<small>场上已经没有人了</small>";
 }
 function spectator(state, direction = 0) {
@@ -1127,7 +1125,9 @@ function showCourseOutcome(next, report) {
     : r.time != null ? r.time.toFixed(1) + " s" : r.out ? "出局 · " + r.progress + " m" : "检查点 " + r.cp + " · " + r.progress + " m";
   const members = $("#outcome-members");
   members.classList.add("course-ranking");
-  members.textContent = c.ranking.slice(0, 8).map((r) => r.place + ". " + r.name + "　" + time(r) + (r.falls && !arena ? "　落水/倒下 " + r.falls : "")).join("\n") +
+  // The top three and your own line: the board stays small and out of the way.
+  const shown = c.ranking.filter((r, i) => i < 3 || r.id === session.id);
+  members.textContent = shown.map((r) => r.place + ". " + r.name + "　" + time(r) + (r.falls && !arena ? "　落水/倒下 " + r.falls : "")).join("\n") +
     (castle ? "\n操控者 · " + (c.wardenName || "古堡机关") + "　布下 " + c.traps + " 个机关" : "");
   const outcomeKey = [session.id, next.safeSeed ?? next.seed, report.round, c.id].join("/");
   const entered = c.ranking.some((r) => r.id === session.id) || c.wardenId === session.id;
@@ -1157,7 +1157,7 @@ function showIslandOutcome(next) {
       ? (lastOne ? names[0] + " 撑到了最后" : "小队已撤离")
       : "本回合没有赢家";
   $("#outcome-members").textContent = names.length
-    ? "生还者　" + names.join("、")
+    ? "生还者　" + (names.length > 4 ? names.slice(0, 4).join("、") + " 等 " + names.length + " 人" : names.join("、"))
     : "全员出局，下一回合会更难";
   const outcomeKey = [session.id, next.safeSeed ?? next.seed, report.round].join("/");
   if (mine && read("last-win", "") !== outcomeKey) {
@@ -1268,12 +1268,17 @@ function updateHUD() {
   // On the tower the stick and jump stay: a spectator walks it.
   document.body.classList.toggle("on-tower", watching && overview);
   if (waiting) {
-    $("#observer-label").textContent = watching ? (overview ? "瞭望塔观战" : "跟随观战") : "安全岛";
-    $("#spectate-call").textContent = watching ? (overview ? "在塔上自由走动 · 拖动转视角 · ＋－ 拉远拉近" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
+    $("#observer-label").textContent = watching ? (overview ? "瞭望塔" : "跟随") : "安全岛";
+    $("#spectate-call").textContent = watching ? (overview ? "" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
+    const field = state.players.filter((p) => p.space === "field" && !p.spectating && p.alive).length;
+    $('[data-action="watch-roster"]').textContent = "队友 " + field + (rosterOpen ? " ▴" : " ▾");
+    $('[data-action="watch-roster"]').setAttribute("aria-expanded", String(rosterOpen));
+    $("#spectate-panel").classList.toggle("roster-open", rosterOpen);
+    $('#spectate-panel [data-action="watch-overview"]').hidden = !(watching && !overview);
     $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination || Boolean(state.cycle);
     for (const action of ["watch-in", "watch-out"]) document.querySelector('[data-action="' + action + '"]').hidden = !(watching && overview);
     for (const action of ["spectate-prev","spectate-next"]) {
-      document.querySelector('[data-action="' + action + '"]').hidden = !watching;
+      document.querySelector('[data-action="' + action + '"]').hidden = !watching || overview;
     }
     $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
     $('[data-action="spectate-toggle"]').textContent = watching ? "回安全岛" : isCabinRide(state.flight) ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
@@ -1495,9 +1500,11 @@ function updateHUD() {
     "W",
     "NW",
   ][Math.round(deg / 45) % 8];
-  $("#player-call").textContent = watching ? "观战 · " + me.name : me.name;
-  $("#hp-number").textContent = Math.round(me.hp);
-  $("#hp-bar").style.width = me.hp + "%";
+    // On the tower the box shows yourself; only a followed player's health is borrowed.
+  const tagged = watching && !overview ? me : own;
+  $("#player-call").textContent = tagged === me && watching ? "观战 · " + me.name : own.name;
+  $("#hp-number").textContent = Math.round(tagged.hp);
+  $("#hp-bar").style.width = tagged.hp + "%";
   const nearby = local.players.find(
     (p) =>
       p.id !== me.id &&
@@ -1755,7 +1762,7 @@ function courseEvents(local) {
     else if (mine && e.kind === "hit") { showReveal(e.detail === "spikes" ? "踩中地刺" : e.detail === "anvil" ? "被落锤砸中" : "被机关击倒", icon("quake"), "失去一条命"); cue("impact"); }
     else if (e.kind === "pusher") { showReveal("大推板来了！", icon("castle"), c.warden === session.id ? "从王座一路推回城门" : "王座那头的巨板会把所有人推回起点"); cue("impact"); }
     else if (e.kind === "pushed" && mine) { showReveal("被大推板推回起点", icon("castle"), "检查点清零，重新冲"); cue("impact"); }
-    else if (e.kind === "out") { showReveal(mine ? (isArena(c.id) ? "落水出局" : "生命耗尽") : e.name + " 出局", icon("close"), mine ? "跟随队友观战" : isArena(c.id) ? "还剩 " + Object.values(c.runners).filter((r) => !r.out).length + " 人" : "挑战者出局"); if (mine) cue("impact"); }
+    else if (e.kind === "out") { showReveal(mine ? (isArena(c.id) ? "落水出局" : "生命耗尽") : e.name + " 出局", icon("close"), mine ? "上瞭望塔观战" : isArena(c.id) ? "还剩 " + Object.values(c.runners).filter((r) => !r.out).length + " 人" : "挑战者出局"); if (mine) cue("impact"); }
     else if (e.kind === "wave") { const r = c.runners?.[session.id]; if (r && !r.out) { showReveal("穿过第 " + e.detail + " 面墙", icon("wall"), e.detail >= WAVES ? "全部穿过！" : "下一面更快"); cue("scan"); } }
     else if (e.kind === "shark") { showReveal(mine ? "你是鲨鱼！" : e.name + " 是鲨鱼", icon("fin"), mine ? "3 秒后出发，去碰其他人" : "快散开，3 秒后它就出发"); cue(mine ? "scan" : "impact"); }
     else if (e.kind === "caught") { showReveal(mine ? "你被抓到了，现在你也是鲨鱼" : e.name + " 被 " + e.detail + " 抓到", icon("fin"), mine ? "去抓剩下的人" : "还剩 " + Object.values(c.runners).filter((r) => r.caughtAt == null).length + " 人"); cue(mine ? "impact" : "scan"); }
@@ -2232,15 +2239,19 @@ document.addEventListener("click", (e) => {
       break;
     case "watch": {
       const id = e.target.closest("[data-id]")?.dataset.id;
-      if (state && id) { spectatorTarget = id; overview = false; following = Boolean(spectator(state)); processState(state); updateHUD(); }
+      if (state && id) { spectatorTarget = id; overview = false; following = Boolean(spectator(state)); rosterOpen = false; processState(state); updateHUD(); }
       break;
     }
+    case "watch-roster":
+      rosterOpen = !rosterOpen;
+      updateHUD();
+      break;
     case "watch-in":
     case "watch-out":
       input.view.watchZoom = Math.max(0.35, Math.min(1.5, (input.view.watchZoom || 1) * (action === "watch-in" ? 0.75 : 1.33)));
       break;
     case "watch-overview":
-      if (state && spectator(state)) { following = true; overview = !overview; processState(state); updateHUD(); }
+      if (state) { following = true; overview = true; rosterOpen = false; processState(state); updateHUD(); }
       break;
     case "spectate-toggle":
       if (state && state.players.find(p => p.id === session?.id)?.spectating) {
