@@ -5,6 +5,7 @@ import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flight
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS, airKind } from "./terrain.js";
+import { keepOnLookout } from "./lookout.js";
 import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove, fireCost, trapRest, trapWants, PUSHER, pusherAt, pusherReady } from "./course.js";
 import {
   DISASTERS,
@@ -1218,7 +1219,10 @@ export function stepGame(game, inputs, dt = STEP) {
   if (game.mapKind === "field") {
     const home = game.safeWorld;
     stepCargo(home, home.map, dt);
-    for (const p of residents) movePlayer(home, p, inputs.get(p.id), dt, false);
+    for (const p of residents) {
+      movePlayer(home, p, inputs.get(p.id), dt, false);
+      if (p.spectating) keepOnLookout(home.map, p);
+    }
     separateResponders(home, residents);
   }
   for (const p of competitors) {

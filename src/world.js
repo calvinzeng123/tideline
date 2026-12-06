@@ -22,6 +22,9 @@ import { createSea } from "./sea.js";
 import { createCoastalWeather } from "./coastal-weather.js";
 import { createDetailTextures } from "./detail-textures.js";
 import { createRescuer } from "./avatar.js";
+import { drawHero } from "./region-hero.js";
+import { createRegionBatch } from "./region-batch.js";
+import { lookoutPad } from "./lookout.js";
 import { createHero } from "./heroes.js";
 import { skinById, validSkin } from "./skins.js";
 import { getMap, smooth } from "./terrain.js";
@@ -36,6 +39,7 @@ import { createHarborRecords } from "./harbor-records.js";
 import { createDisasterFX } from "./disaster-fx.js";
 
 const TAU = Math.PI * 2;
+const towerEnamels = {plaster:0xd4cbb7,brick:0xa8755f,concrete:0x99978c,timber:0x9c805e,siding:0xad8260,roof:0x47595a,sidingMetal:0xb9b8a5,ink:0x35454b,accent:0xd27c44,pale:0xddd7bf,steel:0x8e9b9a,dark:0x394147,wood:0x705840,grain:0xb29360,rock:0x967f6a,glass:0x647e82,red:0xae4d38,rust:0xad664a,blue:0x3d727b,yellow:0xe0ad56,light:0xffdfa6,wire:0x899490,pv:0x304954,foliage:0x344837,paving:0x9a958a,deckPlate:0x7f8784,cobble:0x8f8678,terrazzo:0xc7c0b2,asphalt:0x4d5052,quay:0x8b877d};
 
 const matDir = "/materials/";
 function seeded(seed) {
@@ -152,9 +156,101 @@ function createActors(scene, camera, map, canvas) {
       }
     }
   }
+  // The lookout tower: the safe island's landmark, its floors and rooms, on its own platform
+  // off the field's edge. Knocked-out players walk it for real (they are on the safe island)
+  // and are drawn here through the tower's frame, so the round plays out beyond its windows.
+  let tower = null;
+  // Field players are tiny from out here: a bright pin over each one keeps them readable.
+  const pinMap = paintedCanvas(32, 44, (ctx, w) => {
+    ctx.fillStyle = "#ffd23f";
+    ctx.strokeStyle = "rgba(20,24,28,.85)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(w / 2, 14, 11, Math.PI * 0.85, Math.PI * 2.15);
+    ctx.lineTo(w / 2, 41);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  });
+  const pinMaterial = new THREE.SpriteMaterial({ map: pinMap, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false });
+  const towerPoint = new THREE.Vector3();
+  function towerFor(seed) {
+    if (tower?.seed === seed) return tower;
+    if (tower) { scene.remove(tower.group); disposeTree(tower.group); tower = null; }
+    const safe = getMap(seed, "safe"), pad = lookoutPad(safe);
+    if (!pad || !safe.lookout) return null;
+    const group = new THREE.Group(), inner = new THREE.Group();
+    group.name = "Lookout tower";
+    group.add(inner);
+    const M = {}, fallback = new THREE.MeshLambertMaterial({ color: 0x8a8f86 });
+    for (const [key, hex] of Object.entries(towerEnamels)) M[key] = new THREE.MeshLambertMaterial({ color: hex });
+    M.sign = () => null;
+    const materials = new Proxy(M, { get: (o, k) => (k in o ? o[k] : fallback) });
+    const batch = createRegionBatch(THREE, inner);
+    drawHero(batch, safe.landmark, materials, safe);
+    batch.commit();
+    // The lantern house standing on the roof: the one solid thing out on the gallery.
+    const roofY = safe.landmark.floor + safe.landmark.h, box = new THREE.Box3(), piece = new THREE.Box3(), at = new THREE.Matrix4();
+    for (const mesh of inner.children) {
+      if (!mesh.isInstancedMesh) continue;
+      mesh.geometry.computeBoundingBox();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, at);
+        piece.copy(mesh.geometry.boundingBox).applyMatrix4(at);
+        if (piece.min.y > roofY - 0.3 && piece.max.x - piece.min.x > 1.2 && piece.max.z - piece.min.z > 1.2) box.union(piece);
+      }
+    }
+    // The platform: the ground round the tower as it really lies, with a cliff skirt under it.
+    const rim = pad.r + 1;
+    const top = new THREE.RingGeometry(0.01, rim, 40, 10);
+    top.rotateX(-Math.PI / 2);
+    const pos = top.attributes.position;
+    let low = Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + pad.x, z = pos.getZ(i) + pad.z, y = safe.groundHeight(x, z);
+      pos.setXYZ(i, x, y, z);
+      if (Math.hypot(x - pad.x, z - pad.z) > rim - 0.2) low = Math.min(low, y);
+    }
+    top.computeVertexNormals();
+    const turf = new THREE.Mesh(top, new THREE.MeshLambertMaterial({ color: 0x6f8048 }));
+    turf.receiveShadow = true;
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(rim, rim * 0.45, 46, 40, 1, true),
+      new THREE.MeshLambertMaterial({ color: 0x6b6152, flatShading: true }),
+    );
+    skirt.position.set(pad.x, low - 23 + 0.05, pad.z);
+    inner.add(turf, skirt);
+    inner.position.set(-pad.x, -pad.floor, -pad.z);
+    // Set it off the field, gallery about as high as the far view was, facing the middle.
+    const f = fieldFrame(), bearing = map.course ? 0.35 : 0.8;
+    const out = f.r * 1.2 + 14 + pad.r;
+    const x = f.x + Math.sin(bearing) * out, z = f.z + Math.cos(bearing) * out;
+    const gallery = safe.lookout.y - pad.floor;
+    const theta = Math.atan2(f.x - x, f.z - z) - (safe.lookout.yaw + Math.PI);
+    group.position.set(x, f.y + out * 0.42 - gallery, z);
+    group.rotation.y = theta;
+    group.updateMatrixWorld(true);
+    scene.add(group);
+    return (tower = { seed, safe, group, inner, theta, batch, box });
+  }
   let previousId = "";
   function update(step, state, view, players, gone, time, decorate) {
     const canvasW = canvas.clientWidth, canvasH = Math.max(1, canvas.clientHeight);
+    // In the far view the knocked-out players walk the lookout tower; the field players stay put.
+    const watchers = new Map();
+    const lookout = view.overview && Number.isFinite(state.safeSeed) ? towerFor(state.safeSeed) : null;
+    if (tower) tower.group.visible = !!lookout;
+    if (lookout) lookout.batch.update(step, {}, camera);
+    if (lookout) {
+      const onField = new Set(players.map((p) => p.id));
+      const everyone = Array.isArray(state.players) ? state.players : Object.values(state.players || {});
+      for (const p of everyone) {
+        if (onField.has(p.id) || !(p.spectating || p.space === "safe")) continue;
+        towerPoint.set(p.x, p.y, p.z).applyMatrix4(lookout.inner.matrixWorld);
+        watchers.set(p.id, { ...p, x: towerPoint.x, y: towerPoint.y, z: towerPoint.z, yaw: (p.yaw ?? Math.PI) + lookout.theta, vy: 0, alive: true, holdPanel: null, intent: null, local: p });
+      }
+      players = [...players, ...watchers.values()];
+    }
     const selfId = view.selfId || view.id || players[0]?.id;
     const self = players.find((p) => p.id === selfId) || players[0];
     const ids = new Set(players.map((p) => p.id));
@@ -189,6 +285,15 @@ function createActors(scene, camera, map, canvas) {
         scene.add(a.root, a.shadow);
         avatars.set(p.id, a);
       }
+      if (!a.pin) {
+        a.pin = new THREE.Sprite(pinMaterial);
+        a.pin.position.y = 3.1;
+        a.pin.center.set(0.5, 0);
+        a.pin.scale.set(0.024, 0.033, 1);
+        a.pin.renderOrder = 5;
+        a.root.add(a.pin);
+      }
+      a.pin.visible = !!view.overview && !watchers.has(p.id) && p.alive !== false;
       desired.set(p.x, p.y, p.z);
       // A predicted self is already smooth and current: follow it exactly.
       const alpha = p.predicted ? 1 : 1 - Math.exp(-step * (p.id === selfId ? 25 : 15));
@@ -205,12 +310,12 @@ function createActors(scene, camera, map, canvas) {
       const limit = 10.5 * step;
       a.root.rotation.y += Math.max(-limit, Math.min(limit, turn * Math.min(1, step * 11)));
       a.update(step, p, speed, {
-        waterDepth: water ? waterHeightAt(water, p.x, p.z) - p.y : 0,
+        waterDepth: water && !watchers.has(p.id) ? waterHeightAt(water, p.x, p.z) - p.y : 0,
         // The floor under a ragdoll joint: none over a hole, a missing bay or open air.
-        support: (x, z, y) => gone(x, z) ? -Infinity : insideCabin ? cabinWalkHeight(state.cabin, x, z, y) : map.walkHeight(x, z, y, state.destroyed),
+        support: watchers.has(p.id) ? () => p.y : (x, z, y) => gone(x, z) ? -Infinity : insideCabin ? cabinWalkHeight(state.cabin, x, z, y) : map.walkHeight(x, z, y, state.destroyed),
       });
       decorate?.(a, p);
-      a.label.visible = p.id !== selfId && !(view?.hideBotLabels && (p.isBot || p.name?.startsWith("BOT"))) && !(import.meta.env.MODE === "shots" && window.__hideLabels);
+      a.label.visible = (view.overview ? p.id !== (view.viewerId ?? view.selfId) : p.id !== selfId) && !(view?.hideBotLabels && (p.isBot || p.name?.startsWith("BOT"))) && !(import.meta.env.MODE === "shots" && window.__hideLabels);
       if (a.label.visible) {
         const compact = canvasW <= 600 || canvasH <= 500;
         const aspect = a.label.userData.aspect;
@@ -224,6 +329,11 @@ function createActors(scene, camera, map, canvas) {
       }
       a.root.visible = !(p.id === selfId && view.firstPerson);
       const {x,z}=a.root.position;
+      if (watchers.has(p.id)) {
+        a.shadow.visible = true;
+        a.shadow.position.set(x, a.root.position.y + 0.025, z);
+        continue;
+      }
       const support = insideCabin ? cabinWalkHeight(state.cabin,x,z,p.y+.15) : map.walkHeight(x,z,p.y+.15,state.destroyed);
       a.shadow.visible = Number.isFinite(support) && !gone(a.root.position.x, a.root.position.z);
       a.shadow.position.set(
@@ -232,13 +342,48 @@ function createActors(scene, camera, map, canvas) {
         a.root.position.z,
       );
     }
-    if (view.overview) {
-      const f = fieldFrame(), yaw = view.yaw || 0;
-      // Arenas and courses from 45 degrees; a whole island lower, about 30, so it reads as a coast.
-      const low = !map.course, along = low ? 0.87 : 0.72, up = low ? 0.5 : 0.72;
-      const reach = (f.r * (low ? 1.2 : 1.45) + 10) * (view.watchZoom || 1);
-      camFocus.set(f.x, f.y, f.z);
-      desired.set(f.x + Math.sin(yaw) * reach * along, f.y + reach * up, f.z + Math.cos(yaw) * reach * along);
+    const viewer = lookout && avatars.get(view.viewerId ?? view.selfId);
+    if (lookout && viewer && watchers.has(view.viewerId ?? view.selfId)) {
+      // Third person on the tower, turned through its frame; indoors the boom pulls in.
+      const local = watchers.get(view.viewerId ?? view.selfId).local;
+      const yaw = view.yaw || 0, pitch = Math.max(-1.0, Math.min(0.92, view.pitch || 0));
+      const roof = lookout.safe.ceilingHeight(local.x, local.z, local.y, {});
+      const indoors = roof !== null && roof !== undefined && local.y + 1.45 < roof;
+      // Work the boom out in the island's own frame, where the tower's shape is known.
+      const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      const dist = indoors ? 1.6 : 7.5 * (view.watchZoom || 1), lift = indoors ? 0.25 : 1.6;
+      const fy = local.y + 1.48;
+      // Out on the roof the boom must not pass into the lantern house: swing it round to a
+      // clear side and look over the shoulder, or failing that pull it in and lift it a little.
+      const box = lookout.box, grown = 0.45;
+      const blockedAt = (ex, ey, ez) => {
+        if (indoors || box.isEmpty()) return 0;
+        for (let i = 1; i <= 16; i++) {
+          const k = i / 16, x = local.x + (ex - local.x) * k, y = fy + (ey - fy) * k, z = local.z + (ez - local.z) * k;
+          if (x > box.min.x - grown && x < box.max.x + grown && z > box.min.z - grown && z < box.max.z + grown && y < box.max.y + grown) return k;
+        }
+        return 0;
+      };
+      let drop = 0;
+      for (const turn of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, null]) {
+        const t = yaw + (turn ?? 0), bx = -Math.sin(t), bz = -Math.cos(t);
+        desired.set(local.x - bx * dist * Math.cos(pitch), fy + lift - Math.sin(pitch) * dist, local.z - bz * dist * Math.cos(pitch));
+        const hit = blockedAt(desired.x, desired.y, desired.z);
+        if (!hit) break;
+        if (turn === null) {
+          const keep = Math.max(0.3, hit - 1 / 16);
+          desired.set(local.x + (desired.x - local.x) * keep, fy + (desired.y - fy) * keep + 1.1, local.z + (desired.z - local.z) * keep);
+          drop = 1.1;
+        }
+      }
+      look.set(local.x + fx * 8.3, fy + (indoors ? 0.45 : -0.5) - drop + Math.sin(pitch) * 8.3, local.z + fz * 8.3);
+      desired.applyMatrix4(lookout.inner.matrixWorld);
+      look.applyMatrix4(lookout.inner.matrixWorld);
+      camFocus.copy(viewer.root.position);
+      camera.position.lerp(desired, previousId === "lookout" ? 1 - Math.exp(-step * 20) : 1);
+      previousId = "lookout";
+    } else if (view.overview) {
+      overviewCamera(view);
       look.copy(camFocus);
       camera.position.lerp(desired, previousId === "overview" ? 1 - Math.exp(-step * 5) : 1);
       previousId = "overview";

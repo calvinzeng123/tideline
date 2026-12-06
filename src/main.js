@@ -96,7 +96,8 @@ const input = controls(
         !modal.open &&
         state &&
         state.phase !== "result" &&
-        !following,
+        // On the lookout tower a spectator walks about; chasing a player only looks.
+        (!following || overview),
     ),
   // On a phone the warden's fingers pan, pinch and twist the castle map instead (see below).
   (e) => Boolean(world && session && !modal.open && state?.phase !== "result") && !(e?.pointerType === "touch" && wardenLocal()),
@@ -765,6 +766,11 @@ function processState(next) {
       Object.assign(input.view, offshoreDirection(map.seed, map.mapKind, me.x, me.z, me.y));
     }
     if (following && me) input.view.yaw = (me.yaw || 0) + Math.PI;
+    // On the lookout tower the view turns in the safe island's frame: start it facing the field.
+    if (following && overview) {
+      input.view.yaw = getMap(next.safeSeed ?? next.seed, "safe").lookout?.yaw ?? input.view.yaw;
+      input.view.pitch = -0.2;
+    }
     input.view.overview = following && overview;
     arrivalTime = performance.now();
     guidedCamera = null;
@@ -1069,7 +1075,7 @@ function renderWatchList(snapshot, current) {
     ? rows.map(([id, name, hp, status, y]) =>
         '<button data-action="watch" data-id="' + escapeText(id) + '" aria-pressed="' + (!overview && current?.id === id) + '"><b>' +
         escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("") +
-      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>全场</b><small>远处俯看</small></button>'
+      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>瞭望塔</b><small>上塔看全场</small></button>'
     : "<small>场上已经没有人了</small>";
 }
 function spectator(state, direction = 0) {
@@ -1252,8 +1258,8 @@ function updateHUD() {
   $("#spectate-panel").hidden = !waiting;
   document.body.classList.toggle("observing", watching);
   if (waiting) {
-    $("#observer-label").textContent = watching ? (overview ? "远望观战" : "跟随观战") : "安全岛";
-    $("#spectate-call").textContent = watching ? (overview ? "远处看全场 · 拖动绕场转 · 滚轮或 ＋－ 缩放" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
+    $("#observer-label").textContent = watching ? (overview ? "瞭望塔观战" : "跟随观战") : "安全岛";
+    $("#spectate-call").textContent = watching ? (overview ? "在塔上自由走动 · 拖动转视角 · ＋－ 拉远拉近" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
     $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination || Boolean(state.cycle);
     for (const action of ["watch-in", "watch-out"]) document.querySelector('[data-action="' + action + '"]').hidden = !(watching && overview);
     for (const action of ["spectate-prev","spectate-next"]) {
@@ -1970,7 +1976,7 @@ function tick(now) {
     dt,
     shown,
     target
-      ? { ...input.view, selfId: target.id, firstPerson: false }
+      ? { ...input.view, selfId: target.id, viewerId: session?.id, firstPerson: false }
       : input.view,
   );
   if (now - lastHud > 100) {
