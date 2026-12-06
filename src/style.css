@@ -2571,8 +2571,61 @@ dialog p.setup-note {
 .course-help { margin: 0; font-size: 12px; color: #d9c79f; text-align: center; }
 body.warden #world { cursor: crosshair; }
 body.warden .mobile-controls, body.warden .touch-controls { display: none; }
-@media (max-width: 720px) {
-  .course-traps { grid-template-columns: repeat(5, minmax(52px, 1fr)); }
+.course-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.course-modes button {
+  display: grid; justify-items: center; gap: 1px; padding: 5px 6px;
+  background: #2c2015; color: #f4e7c8; border: 1px solid #6c5333; cursor: pointer;
+}
+.course-modes button b { font: 600 13px var(--body); }
+.course-modes button small { font: 600 11px var(--body); opacity: .8; }
+.course-modes [data-auto][aria-pressed="true"] { background: #1d4652; border-color: #7fe8ff; color: #dffaff; }
+.course-modes [data-push] { grid-auto-flow: column; align-items: center; gap: 8px; background: linear-gradient(#5a1a0e, #2c120a); border-color: #ff7a3a; color: #ffd9b8; }
+.course-modes [data-push] .trap-icon { font-size: 20px; }
+.course-modes button:disabled { opacity: .42; cursor: not-allowed; }
+.warden-view { display: none; }
+/* Phones: one compact strip along the bottom, a pad and buttons for the view above it. */
+@media (pointer: coarse), (max-width: 720px) {
+  .course-tools {
+    left: 0; right: 0; transform: none; max-width: none;
+    bottom: 0; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); gap: 5px;
+  }
+  .course-energy { gap: 8px; font-size: 12px; }
+  .course-energy b { font-size: 13px; }
+  .course-energy em { font-size: 12px; min-width: 58px; }
+  .course-traps {
+    display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none;
+    scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch;
+  }
+  .course-traps::-webkit-scrollbar { display: none; }
+  .course-traps button { flex: 0 0 62px; padding: 4px 2px 3px; scroll-snap-align: start; }
+  .course-traps kbd { display: none; }
+  .course-traps .trap-icon { font-size: 18px; }
   .course-traps b { font-size: 11px; }
+  .course-traps small { font-size: 10px; }
+  .course-traps small::after { content: ""; }
+  .course-modes button { padding: 4px 6px; }
+  .course-modes button small { font-size: 10px; }
+  .course-help { display: none; }
+  body.warden .warden-view:not([hidden]) {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    position: absolute; left: 10px; right: 10px; z-index: 6; pointer-events: none;
+    bottom: calc(var(--tray, 182px) + 10px);
+  }
+  .warden-pad {
+    pointer-events: auto; position: relative; width: 116px; height: 116px; border-radius: 50%;
+    background: #1b130cb0; border: 2px solid #e8b64a90; touch-action: none;
+    display: grid; place-items: center;
+  }
+  .warden-pad i { width: 48px; height: 48px; border-radius: 50%; background: #e8b64a; box-shadow: 0 2px 8px #0008; }
+  .warden-pad span { position: absolute; bottom: -20px; font-size: 11px; color: #f1d58a; text-shadow: 0 1px 2px #000; }
+  .warden-buttons { pointer-events: auto; display: grid; grid-template-columns: 52px 52px; gap: 8px; }
+  .warden-buttons button {
+    width: 52px; height: 52px; border-radius: 12px; font-size: 24px; touch-action: none;
+    background: #1b130cc8; color: #ffe8b0; border: 1px solid #e8b64a90;
+  }
+  .warden-buttons button:active { background: #e8b64a; color: #1b130c; }
+  /* Keep the top of the screen clear: the objective only, no long detail line. */
+  body.warden #telemetry { display: none; }
+  body.warden .radar, body.warden .map-caption, body.warden #map-caption { display: none; }
 }
 #outcome-members.course-ranking { white-space: pre-line; text-align: left; font-family: var(--mono); font-size: 13px; }

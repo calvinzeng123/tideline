@@ -33,7 +33,7 @@ import { radar } from "./radar.js";
 import { nearbyThreat, relativeBearing } from "./threat-cues.js";
 import { hazardTitle, hazardTip, hazardAdvice, mapHazardKeys } from "./field-guidance.js";
 import { getMap, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, PLANK_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, arenaKind, shoves, colorBoard, colorCell, hillZone, inZone, hexKey, CRACK, isArena, wallAt, WALL_DEPTH, WAVES, padState, padHalf, plankState, PAD_SIZE, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, PLANK_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, arenaKind, shoves, colorBoard, colorCell, hillZone, inZone, hexKey, CRACK, isArena, wallAt, WALL_DEPTH, WAVES, padState, padHalf, plankState, PAD_SIZE, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame, PUSHER, pusherAt } from "./course.js";
 import { SIGNALS } from "./crew-signals.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1565,7 +1565,7 @@ function courseHud(local, me, time) {
       ? "布置阶段：选好机关，点击地面放置。挑战者还被关在城门后"
       : "看准挑战者的位置，点击机关触发（每次 " + FIRE_COST + " 能量，龙焰 " + trapById.dragon.fire + "）";
     distance = local.phase === "warning" ? time + " s" : "";
-    detail = "当前：" + (kind ? kind.name + "（" + kind.cost + " 能量）" : "未选机关") + "　机关 " + c.traps.length + "/" + MAX_TRAPS + (matchMedia("(pointer:coarse)").matches ? "　单指拖动地图 · 双指缩放旋转" : "　WASD 平移视角 · 拖动旋转 · 滚轮缩放");
+    detail = "当前：" + (kind ? kind.name + "（" + kind.cost + " 能量）" : "未选机关") + "　机关 " + c.traps.length + "/" + MAX_TRAPS + (matchMedia("(pointer:coarse)").matches ? "" : "　WASD 平移视角 · 拖动旋转 · 滚轮缩放");
     if (c.notice && c.t - c.notice.t < 1.6) { objective = c.notice.text; urgent = true; }
     return { objective, distance, detail, urgent };
   }
@@ -1736,6 +1736,8 @@ function courseEvents(local) {
     else if (e.kind === "finish") { showReveal(mine ? "冲线！第 " + e.detail + " 名" : e.name + " 冲线", icon(c.id === CASTLE_ID ? "castle" : "flag"), c.id === CASTLE_ID ? "抵达王座" : "第 " + e.detail + " 名"); cue("scan"); }
     else if (mine && e.kind === "splash") { showReveal("落水", icon("wave"), c.id === CASTLE_ID ? "失去一条命" : "从检查点重来"); cue("impact"); }
     else if (mine && e.kind === "hit") { showReveal(e.detail === "spikes" ? "踩中地刺" : e.detail === "anvil" ? "被落锤砸中" : "被机关击倒", icon("quake"), "失去一条命"); cue("impact"); }
+    else if (e.kind === "pusher") { showReveal("大推板来了！", icon("castle"), c.warden === session.id ? "从王座一路推回城门" : "王座那头的巨板会把所有人推回起点"); cue("impact"); }
+    else if (e.kind === "pushed" && mine) { showReveal("被大推板推回起点", icon("castle"), "检查点清零，重新冲"); cue("impact"); }
     else if (e.kind === "out") { showReveal(mine ? (isArena(c.id) ? "落水出局" : "生命耗尽") : e.name + " 出局", icon("close"), mine ? "跟随队友观战" : isArena(c.id) ? "还剩 " + Object.values(c.runners).filter((r) => !r.out).length + " 人" : "挑战者出局"); if (mine) cue("impact"); }
     else if (e.kind === "wave") { const r = c.runners?.[session.id]; if (r && !r.out) { showReveal("穿过第 " + e.detail + " 面墙", icon("wall"), e.detail >= WAVES ? "全部穿过！" : "下一面更快"); cue("scan"); } }
     else if (e.kind === "shark") { showReveal(mine ? "你是鲨鱼！" : e.name + " 是鲨鱼", icon("fin"), mine ? "3 秒后出发，去碰其他人" : "快散开，3 秒后它就出发"); cue(mine ? "scan" : "impact"); }
@@ -1743,7 +1745,7 @@ function courseEvents(local) {
     else if (e.kind === "shove" && e.detail === session.id) { showReveal("被 " + e.name + " 推了一把", icon("target"), "稳住，别掉下去"); cue("impact"); }
   }
 }
-const courseTools = { kind: "boulder", panel: null, roundKey: "", down: null };
+const courseTools = { kind: "boulder", panel: null, roundKey: "", down: null, auto: read("trap-auto", "manual") === "auto" };
 function courseToolPanel(local, me) {
   const c = local.course, warden = c && c.warden === me.id && (local.phase === "warning" || local.phase === "impact");
   if (!courseTools.panel) {
@@ -1752,15 +1754,50 @@ function courseToolPanel(local, me) {
     el.className = "course-tools";
     el.innerHTML = '<div class="course-energy"><b>能量</b><span><i></i></span><em></em></div><div class="course-traps">' +
       TRAPS.map((t, i) => '<button type="button" data-trap="' + t.id + '"' + (t.cost >= ENERGY_MAX ? ' class="heavy"' : "") + '><kbd>' + ((i + 1) % 10) + '</kbd><span class="trap-icon">' + t.icon + '</span><b>' + t.name + '</b><small>' + t.cost + '</small></button>').join("") + "</div>" +
+      '<div class="course-modes"><button type="button" data-auto aria-pressed="false"></button>' +
+      '<button type="button" data-push class="heavy"><span class="trap-icon">⇶</span><b>大推板</b><small>' + PUSHER.cost + '</small></button></div>' +
       '<p class="course-help">点击地面放置所选机关 · 点击已放置的机关触发</p>';
     el.addEventListener("pointerdown", (e) => e.stopPropagation());
     el.addEventListener("click", (e) => {
       const b = e.target.closest("[data-trap]");
       if (b) courseTools.kind = b.dataset.trap;
+      if (e.target.closest("[data-auto]")) { courseTools.auto = !courseTools.auto; save("trap-auto", courseTools.auto ? "auto" : "manual"); }
+      if (e.target.closest("[data-push]")) session?.firePusher?.();
     });
     $("#game").append(el);
     courseTools.panel = el;
+    // Phones: a pad that slides the view and held buttons that turn and zoom it, so a tap on
+    // the castle only ever places or fires.
+    const pad = document.createElement("div");
+    pad.id = "warden-view";
+    pad.className = "warden-view";
+    pad.innerHTML = '<div class="warden-pad" aria-label="移动视角"><i></i><span>移动</span></div>' +
+      '<div class="warden-buttons"><button type="button" data-view="left" aria-label="向左转">⟲</button><button type="button" data-view="right" aria-label="向右转">⟳</button>' +
+      '<button type="button" data-view="in" aria-label="拉近">＋</button><button type="button" data-view="out" aria-label="拉远">－</button></div>';
+    const stick = pad.querySelector(".warden-pad"), knob = stick.querySelector("i");
+    const aim = (e) => {
+      const box = stick.getBoundingClientRect(), r = box.width / 2;
+      let dx = (e.clientX - box.left - r) / r, dy = (e.clientY - box.top - r) / r;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) { dx /= len; dy /= len; }
+      courseTools.pad = { x: dx, y: dy };
+      knob.style.transform = "translate(" + dx * r * 0.55 + "px," + dy * r * 0.55 + "px)";
+    };
+    const release = () => { courseTools.pad = null; knob.style.transform = ""; };
+    stick.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); stick.setPointerCapture(e.pointerId); aim(e); });
+    stick.addEventListener("pointermove", (e) => { if (courseTools.pad) aim(e); });
+    stick.addEventListener("pointerup", release);
+    stick.addEventListener("pointercancel", release);
+    for (const b of pad.querySelectorAll("[data-view]")) {
+      b.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); b.setPointerCapture(e.pointerId); courseTools.hold = b.dataset.view; });
+      for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(end, () => { if (courseTools.hold === b.dataset.view) courseTools.hold = null; });
+    }
+    pad.addEventListener("pointerdown", (e) => e.stopPropagation());
+    $("#game").append(pad);
+    courseTools.view = pad;
   }
+  courseTools.view.hidden = !warden;
+  if (warden) courseTools.view.style.setProperty("--tray", courseTools.panel.offsetHeight + "px");
   const el = courseTools.panel;
   el.hidden = !warden;
   document.body.classList.toggle("warden", Boolean(warden));
@@ -1778,11 +1815,17 @@ function courseToolPanel(local, me) {
     b.setAttribute("aria-pressed", String(b.dataset.trap === courseTools.kind));
     b.disabled = c.energy < trapById[b.dataset.trap].cost;
   }
+  const autoButton = el.querySelector("[data-auto]");
+  autoButton.setAttribute("aria-pressed", String(courseTools.auto));
+  autoButton.innerHTML = "<b>" + (courseTools.auto ? "自动触发" : "手动触发") + "</b><small>" + (courseTools.auto ? "有人走近就自己发动" : "点机关才发动") + "</small>";
+  const push = el.querySelector("[data-push]"), plate = pusherAt(c, courseLayout(c.id), c.t), rest = (c.pushReady ?? 0) - c.t;
+  push.disabled = local.phase !== "impact" || Boolean(plate) || rest > 0 || c.energy < PUSHER.cost;
+  push.querySelector("small").textContent = plate ? "推进中" : rest > 0 ? "冷却 " + Math.ceil(rest) + " s" : PUSHER.cost;
   const touch = matchMedia("(pointer:coarse)").matches;
   el.querySelector(".course-help").textContent = (local.phase === "warning"
     ? "布置阶段 · 点击地面放置「" + trapById[courseTools.kind].name + "」"
     : "点击闪着白光的机关触发 · 灰色的在冷却 · 也可以继续放置") +
-    (touch ? " · 单指拖动地图，双指缩放和旋转" : " · WASD 移动视角，拖动旋转，滚轮缩放");
+    (touch ? " · 左下摇杆移动视角，右下按钮转向和缩放" : " · WASD 移动视角，拖动旋转，滚轮缩放");
 }
 function wardenLocal() {
   const c = state?.course;
@@ -1840,7 +1883,7 @@ canvas.addEventListener("pointerup", (e) => {
   if (!spot) return;
   const near = c.traps.map((t) => [t, Math.hypot(t.x - spot.x, t.z - spot.z)]).filter(([, d]) => d < 2.2).sort((a, b) => a[1] - b[1])[0];
   if (near && state.phase === "impact") session.fireTrap?.(near[0].id);
-  else if (!near) session.placeTrap?.(courseTools.kind, spot.x, spot.z);
+  else if (!near) session.placeTrap?.(courseTools.kind, spot.x, spot.z, courseTools.auto);
 });
 canvas.addEventListener("wheel", (e) => {
   if (!wardenLocal()) return;
@@ -1866,8 +1909,15 @@ function tick(now) {
     // The warden's keys move the view over the castle; the character stays on the tower.
     const L = courseLayout(warden.id), pan = input.view.pan || (input.view.pan = { x: 0, z: L.gateZ - 22 });
     const speed = (move.sprint ? 46 : 26) * (input.view.zoom || 1);
-    pan.x = Math.max(-24, Math.min(24, pan.x + move.x * speed * dt));
-    pan.z = Math.max(L.finishZ - 12, Math.min(8, pan.z + move.z * speed * dt));
+    // The phone pad slides the view the way it is pushed on screen; the held buttons turn and zoom it.
+    const v = input.view, pad = courseTools.pad, c = Math.cos(v.yaw || 0), s = Math.sin(v.yaw || 0);
+    const mx = move.x + (pad ? pad.x * c + pad.y * s : 0), mz = move.z + (pad ? pad.y * c - pad.x * s : 0);
+    pan.x = Math.max(-24, Math.min(24, pan.x + mx * speed * dt));
+    pan.z = Math.max(L.finishZ - 12, Math.min(8, pan.z + mz * speed * dt));
+    if (courseTools.hold === "left") v.yaw = (v.yaw || 0) + 1.6 * dt;
+    else if (courseTools.hold === "right") v.yaw = (v.yaw || 0) - 1.6 * dt;
+    else if (courseTools.hold === "in") v.zoom = Math.max(0.5, (v.zoom || 1) * Math.exp(-1.2 * dt));
+    else if (courseTools.hold === "out") v.zoom = Math.min(2.3, (v.zoom || 1) * Math.exp(1.2 * dt));
     session.input({ x: 0, z: 0, jump: false, sprint: false });
   } else session.input(move);
   const own = state.players.find((p) => p.id === session.id);

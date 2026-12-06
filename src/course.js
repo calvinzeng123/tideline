@@ -372,6 +372,29 @@ export const TRAPS = Object.freeze([
   { id: "dragon", name: "龙焰", icon: "♨", cost: 100, fire: 30, cooldown: 10, warn: 1.2, run: 3, tip: "石龙喷火烧满整段走廊，挡在里面直接掉一条命" },
 ]);
 export const DRAGON_DEPTH = 7;
+// The big pusher: a plate the width of the castle that sweeps from the throne back to the gate,
+// carrying every runner it meets to the start. A whole charge, then a long rest.
+export const PUSHER = Object.freeze({ cost: 100, warn: 2, speed: 17, rest: 20 });
+export function pusherAt(course, L, t) {
+  const at = course?.push;
+  if (at == null || !L || L.finishZ === -Infinity) return null;
+  const s = t - at;
+  if (s < 0) return null;
+  if (s < PUSHER.warn) return { warn: 1 - s / PUSHER.warn, z: L.finishZ + 1 };
+  const z = L.finishZ + 1 + PUSHER.speed * (s - PUSHER.warn);
+  return z > L.gateZ - 1.5 ? null : { warn: 0, z };
+}
+export const pusherReady = (course, t) => !(t < (course?.pushReady ?? 0));
+// Whether a trap would catch someone now: the range ahead of a runner it is worth firing at.
+export function trapWants(trap, runners) {
+  return runners.some((p) => {
+    const ahead = p.z - trap.z, wide = Math.abs(p.x - trap.cx) < trap.hw + 1;
+    const [lo, hi] = trap.kind === "boulder" ? [3, 10] : trap.kind === "anvil" ? [2.6, 4.4]
+      : trap.kind === "dragon" ? [-1, 5.5]
+      : trap.kind === "pendulum" || trap.kind === "sweeper" ? [0.5, 4.5] : [1.6, 3.8];
+    return wide && ahead > lo && ahead < hi;
+  });
+}
 // What firing a trap costs, and how long it rests once it has run.
 export const fireCost = (kind) => trapById[kind]?.fire ?? FIRE_COST;
 export const trapRest = (kind) => trapById[kind]?.cooldown ?? COOLDOWN;
@@ -401,7 +424,7 @@ export function planTrap(course, L, kind, x, z) {
   const sz = clamp(z, b.z0 + 1.6, b.z1 - 1.6);
   if (course.traps.some((t) => Math.hypot(t.x - sx, t.z - sz) < TRAP_SPACING)) return "离别的机关太近";
   return { id: ++course.trapSeq, kind, x: sx, z: sz, cx, hw, floor: b.top,
-    side: sx >= cx ? 1 : -1, firedAt: null, readyAt: 0 };
+    side: sx >= cx ? 1 : -1, firedAt: null, readyAt: 0, auto: false };
 }
 export const trapReady = (trap, t) => t >= trap.readyAt;
 export function trapLive(trap, t) {
@@ -560,6 +583,7 @@ export function courseFrame(id, course, t) {
     f.pads = L.pads.map((q) => ({ i: q.i, ...padState(course?.plan, q.i, f.time), half: padHalf(course?.plan, q.i, f.time) }));
     f.planks = L.planks.map((k) => ({ i: k.i, ...plankState(course?.plan, k.i, f.time), anchor: course?.plan?.anchor?.[k.i] ?? k.a }));
   }
+  if (id === CASTLE_ID) f.pusher = pusherAt(course, L, f.time);
   if (id === COLOR_ID) f.board = colorBoard(course?.plan, f.time);
   if (id === HILL_ID) f.zone = hillZone(L, course?.plan, f.time);
   if (id === HEX_ID) for (const [key, at] of Object.entries(course?.cracked ?? {})) {
@@ -864,16 +888,12 @@ export function wardenMove(game, random = Math.random) {
   const lead = runners.reduce((m, p) => Math.min(m, p.z), 0);
   if (game.phase === "impact") {
     for (const trap of c.traps) {
-      if (!trapReady(trap, c.t) || c.energy < fireCost(trap.kind)) continue;
-      const near = runners.some((p) => {
-        const ahead = p.z - trap.z, wide = Math.abs(p.x - trap.cx) < trap.hw + 1;
-        const [lo, hi] = trap.kind === "boulder" ? [3, 10] : trap.kind === "anvil" ? [2.6, 4.4]
-          : trap.kind === "dragon" ? [-1, 5.5]
-          : trap.kind === "pendulum" || trap.kind === "sweeper" ? [0.5, 4.5] : [1.6, 3.8];
-        return wide && ahead > lo && ahead < hi;
-      });
-      if (near && random() < 0.55) return { fire: trap.id };
+      if (trap.auto || !trapReady(trap, c.t) || c.energy < fireCost(trap.kind)) continue;
+      if (trapWants(trap, runners) && random() < 0.55) return { fire: trap.id };
     }
+    // Save a full charge for the pusher once someone is past halfway.
+    const half = (L.gateZ + L.finishZ) / 2;
+    if (c.energy >= PUSHER.cost && pusherReady(c, c.t) && runners.some((p) => p.z < half) && random() < 0.02) return { push: true };
   }
   const budget = game.phase === "impact" ? 70 : 0;
   if (c.traps.length < 11 && c.energy > budget + 22 && random() < (game.phase === "impact" ? 0.08 : 0.35)) {

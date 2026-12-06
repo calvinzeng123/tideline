@@ -9,6 +9,7 @@ import {
   stepGame,
   placeTrap,
   fireTrap,
+  firePusher,
 } from "./sim.js";
 import { normalizeInput } from "./room.js";
 import { emitSignal, liveSignals } from "./crew-signals.js";
@@ -64,8 +65,9 @@ function soloSession({ name, onState, practice, practiceForm, bots = false, botC
       return changed;
     },
     cabinHold(held) { return toggleCabinHold(state,id,held); },
-    placeTrap(kind, x, z) { return placeTrap(state, id, kind, x, z); },
+    placeTrap(kind, x, z, auto) { return placeTrap(state, id, kind, x, z, auto); },
     fireTrap(trapId) { return fireTrap(state, id, trapId); },
+    firePusher() { return firePusher(state, id); },
     setLoadout(next) { const changed = setLoadout(state, id, next); if (changed) onState?.(state); return changed; },
     door(doorId, open) {
       return operateDoor(state, id, doorId, open);
@@ -203,8 +205,9 @@ function connectSocket(url, code, ownerKey, name, onState, onClose, loadout) {
         send({ type: "mode", mode });
       },
       cabinHold(held) { send({type:"cabinHold",held}); },
-      placeTrap(kind, x, z) { send({ type: "trap", action: "place", kind, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 }); },
+      placeTrap(kind, x, z, auto) { send({ type: "trap", action: "place", kind, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, auto: auto === true }); },
       fireTrap(trapId) { send({ type: "trap", action: "fire", id: trapId }); },
+      firePusher() { send({ type: "trap", action: "push" }); },
       setLoadout(next) { send({ type: "loadout", loadout: next }); },
       setBots(count) { send({ type: "bots", count }); },
       door(id, open) {

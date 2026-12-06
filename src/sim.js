@@ -5,7 +5,7 @@ import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flight
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove, fireCost, trapRest } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove, fireCost, trapRest, trapWants, PUSHER, pusherAt, pusherReady } from "./course.js";
 import {
   DISASTERS,
   G,
@@ -1383,7 +1383,7 @@ function arriveCourse(game, id) {
 }
 const wardenOf = (game, id) => (game.course.warden ? game.course.warden === id : id === null);
 // The warden puts a trap down (build time or during the run).
-export function placeTrap(game, id, kind, x, z) {
+export function placeTrap(game, id, kind, x, z, auto = false) {
   const c = game.course;
   if (!c || c.id !== CASTLE_ID || !["warning", "impact"].includes(game.phase) || !wardenOf(game, id)) return false;
   const trap = planTrap(c, courseLayout(c.id), kind, Number(x), Number(z));
@@ -1392,8 +1392,34 @@ export function placeTrap(game, id, kind, x, z) {
     return false;
   }
   c.energy -= trapById[kind].cost;
+  trap.auto = auto === true;
   c.traps.push(trap);
   return true;
+}
+// The big pusher: a whole charge, swept from the throne back to the gate.
+export function firePusher(game, id) {
+  const c = game.course;
+  if (!c || c.id !== CASTLE_ID || game.phase !== "impact" || !wardenOf(game, id)) return false;
+  if (c.push != null && pusherAt(c, courseLayout(c.id), c.t) || !pusherReady(c, c.t) || c.energy < PUSHER.cost) {
+    c.notice = { t: Math.round(c.t * 100) / 100, text: c.energy < PUSHER.cost ? "能量不足（大推板要满能量）" : "大推板还在冷却" };
+    return false;
+  }
+  const L = courseLayout(c.id);
+  c.push = Math.round(c.t * 1000) / 1000;
+  c.pushReady = c.push + PUSHER.warn + (L.gateZ - L.finishZ) / PUSHER.speed + PUSHER.rest;
+  c.energy -= PUSHER.cost;
+  courseEvent(game, "pusher", null, null);
+  return true;
+}
+// A trap set to fire itself, with its usual cost, as soon as someone walks into its range.
+function fireAuto(game, trap) {
+  const c = game.course, cost = fireCost(trap.kind), def = trapById[trap.kind];
+  if (!trapReady(trap, c.t) || c.energy < cost) return;
+  const runners = game.players.filter((p) => c.runners[p.id] && !c.runners[p.id].out && c.runners[p.id].finishedAt == null && p.space === "field");
+  if (!trapWants(trap, runners)) return;
+  trap.firedAt = Math.round(c.t * 1000) / 1000;
+  trap.readyAt = trap.firedAt + def.warn + def.run + trapRest(trap.kind);
+  c.energy -= cost;
 }
 // ... and springs one once the runners are loose.
 export function fireTrap(game, id, trapId) {
@@ -1438,6 +1464,7 @@ function courseTick(game, dt) {
   }
   if (c.id === TAG_ID && game.phase === "impact") tagTick(game);
   if (c.id !== CASTLE_ID) return;
+  if (game.phase === "impact") for (const trap of c.traps) if (trap.auto) fireAuto(game, trap);
   const regen = game.phase === "impact" ? 7 : game.phase === "warning" ? 5 : 0;
   c.energy = Math.min(ENERGY_MAX, c.energy + regen * dt);
   // No warden (a lone runner), a bot warden or one who left: the castle plays itself.
@@ -1449,6 +1476,7 @@ function courseTick(game, dt) {
   const move = wardenMove(game);
   if (move?.place) placeTrap(game, c.warden, ...move.place);
   else if (move?.fire) fireTrap(game, c.warden, move.fire);
+  else if (move?.push) firePusher(game, c.warden);
 }
 function courseAfterMove(game, p, cause) {
   const c = game.course, L = courseLayout(c.id), rec = c.runners[p.id];
@@ -1456,6 +1484,21 @@ function courseAfterMove(game, p, cause) {
   delete p.fault;
   if (!rec || rec.out) return;
   if (c.id === WALL_ID && wallPush(c, L, c.t, p)) p.wallAt = game.elapsed;
+  if (c.id === CASTLE_ID && rec.finishedAt == null) {
+    // The pusher scoops a runner up and carries them, held off the floor's gaps, back to the gate.
+    const plate = pusherAt(c, L, c.t);
+    if (plate && !plate.warn && p.z <= plate.z + 0.7) {
+      p.z = plate.z + 0.75;
+      p.y = Math.max(p.y, L.floorY);
+      p.vy = Math.max(0, p.vy || 0);
+      p.vz = PUSHER.speed; p.driftZ = 0;
+      p.grace = Math.max(p.grace || 0, 0.6);
+      rec.cp = 0;
+      if (!rec.pushedAt || game.elapsed - rec.pushedAt > 3) courseEvent(game, "pushed", p, null);
+      rec.pushedAt = game.elapsed;
+      return;
+    }
+  }
   if (c.id === HEX_ID && game.phase === "impact" && p.grounded) {
     // A floe cracks under the first foot to touch it.
     const key = hexKey(L, p.x, p.z, p.y);

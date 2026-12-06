@@ -853,6 +853,18 @@ export function createCourseView(scene, id) {
   }
   const flameMats = [0xff5a14, 0xffd23a].map((color) => own(new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide })));
   const bodyPool = new Map();
+  let pusherMesh = null;
+  function buildPusher() {
+    const g = new T.Group(), W = 44, H = 7;
+    box(g, m.iron, 0, H / 2, 0, W, H, 0.7, 2);
+    // Hazard bands and a row of rams on the face that does the pushing.
+    for (const y of [0.9, H - 0.6]) box(g, m.redWhite, 0, y, 0.38, W, 0.5, 0.08, 2);
+    for (let x = -W / 2 + 2; x <= W / 2 - 2; x += 4) box(g, m.steel, x, 2.2, 0.6, 1.2, 1.2, 0.5, 1);
+    for (const x of [-W / 2, W / 2]) box(g, m.iron, x, H / 2, -0.6, 0.8, H + 0.6, 1.6, 2);
+    g.visible = false;
+    root.add(g);
+    return g;
+  }
 
   // ---- Dormant traps (what the warden has set) ----
   const plates = Object.fromEntries(TRAPS.map((t) => [t.id, own(iconPlate(t.icon, "#ffd27a"))]));
@@ -1146,6 +1158,13 @@ export function createCourseView(scene, id) {
       root.remove(entry.group);
       bodyPool.delete(key);
     }
+    // The big pusher: rises at the throne, then sweeps the whole castle back to the gate.
+    const plate = frame?.pusher;
+    if (plate && !pusherMesh) pusherMesh = buildPusher();
+    if (pusherMesh) {
+      pusherMesh.visible = Boolean(plate);
+      if (plate) pusherMesh.position.set(0, L.floorY - 7.2 * plate.warn, plate.z);
+    }
     // Dormant traps.
     const traps = state.course?.traps ?? [];
     const ids = new Set(traps.map((t) => t.id));
@@ -1160,7 +1179,7 @@ export function createCourseView(scene, id) {
       if (!g) fixtures.set(trap.id, (g = buildFixture(trap)));
       const live = trapLive(trap, t);
       const ready = trapReady(trap, t);
-      g.userData.plate.material.color.set(live ? 0xff6a3a : ready ? 0xffffff : 0x6c7378);
+      g.userData.plate.material.color.set(live ? 0xff6a3a : ready ? (trap.auto ? 0x7fe8ff : 0xffffff) : 0x6c7378);
       g.userData.plate.material.opacity = live ? 0.95 : 0.75;
       if (g.userData.idle) g.userData.idle.visible = !live;
       if (g.userData.rotor) g.userData.rotor.rotation.x += live && live.u >= 0 ? 0.6 : 0.02;

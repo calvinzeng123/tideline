@@ -126,8 +126,12 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
     ctx.font = "bold " + (large ? 15 : 11) + "px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    if (frame.pusher) {
+      ctx.fillStyle = "#ff4a2a";
+      ctx.fillRect(sx(-22), sz(frame.pusher.z) - 2, 44 * scale, 4);
+    }
     for (const trap of c.traps) {
-      ctx.fillStyle = trapLive(trap, c.t) ? "#ff6a3a" : trapReady(trap, c.t) ? "#ffe08a" : "#8b9296";
+      ctx.fillStyle = trapLive(trap, c.t) ? "#ff6a3a" : trap.auto ? "#7fe8ff" : trapReady(trap, c.t) ? "#ffe08a" : "#8b9296";
       ctx.fillText(trapById[trap.kind].icon, sx(trap.x), sz(trap.z));
     }
   }
