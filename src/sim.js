@@ -546,7 +546,7 @@ export function toggleCabinHold(game,id,desired) {
     delete p.holdPanel;
     return true;
   }
-  const panel=cabinHandleAt(game.cabin,p);
+  const panel=cabinHandleAt(game.cabin,p,game.players);
   if(panel==null || p.holdPanel===panel || (p.gripRest || 0) > 0) return false;
   // A fresh grab keeps the fatigue already in the hand: letting go and grabbing again
   // does not reset it, only time off the rail does.

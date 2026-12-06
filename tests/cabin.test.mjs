@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   CABIN_ID, CABIN_DOORS, CABIN_LENGTH, CABIN_PANELS, CABIN_PARTITIONS, CABIN_SEATS, CABIN_Y, CABIN_LOOSE_SHAPES,
   GRIP_SECONDS, cabinAirflow, cabinArrival, cabinBodyContact, cabinConstrain, cabinDoorOpen, cabinFloorAt,
-  cabinHandleAt, cabinHandlePoint, cabinSection, cabinWalkHeight, newCabin, updateCabin,
+  cabinHandleAt, cabinHandlePoint, cabinSection, cabinWalkHeight, newCabin, updateCabin, railDoomed,
 } from "../src/cabin.js";
 import {
   STEP, addPlayer, newGame, removePlayer, setOpeningField, startFieldPractice, startRound, stepGame, toggleCabinHold,
@@ -32,7 +32,7 @@ function calmRail(cabin, taken = new Set()) {
   const soon = { ...cabin, open: [...cabin.open, ...cabin.warnings.map((w) => ({ id: w.id, at: cabin.t - 5 }))] };
   let best = null, cost = Infinity;
   for (const panel of CABIN_PANELS) {
-    if (taken.has(panel.id)) continue;
+    if (taken.has(panel.id) || railDoomed(cabin, panel.id)) continue;
     const r = cabinHandlePoint(panel.id), s = cabinAirflow(soon, r.x, r.y, r.z).strength;
     if (s < cost) { cost = s; best = panel.id; }
   }
@@ -139,7 +139,9 @@ test("loose luggage rides the turbulence and shoves people it hits", () => {
   assert.ok(cabinBodyContact(c, player).vx > 2.5);
 });
 
-test("standing still dies once the doors blow, while a passenger who reads the warnings and holds a calm rail lives", () => {
+test("standing still dies once the doors blow; a passenger who reads the warnings and holds a calm rail usually lives", () => {
+  // The finale's breaking floor and flying trolleys can still take a careful passenger: most survive, not all.
+  let careful = 0, rides = 0;
   for (const mode of ["expedition", "classic"]) for (const seed of [1, 2, 3, 12]) {
     for (const active of [false, true]) {
       const { game, player } = impact(seed, mode);
@@ -147,16 +149,20 @@ test("standing still dies once the doors blow, while a passenger who reads the w
       for (let i = 0; i < 42 * 60 + 2 && game.phase === "impact"; i++) {
         if (active && player.alive) {
           const want = calmRail(game.cabin);
-          if (want !== rail || (player.holdPanel == null && !(player.gripRest > 0))) { rail = want; toggleCabinHold(game, player.id, false); park(player, rail); toggleCabinHold(game, player.id, true); }
+          // Off the rail (resting, or knocked loose) they get back beside it, off the breaking floor.
+          if (want !== rail || player.holdPanel == null) { rail = want; toggleCabinHold(game, player.id, false); park(player, rail); toggleCabinHold(game, player.id, true); }
         }
         stepGame(game, new Map());
         if (player.elimination) break;
       }
       const survived = mode === "classic" ? !!game.lastOutcome?.survivors.includes(player.id) : game.completed === 1 && player.alive;
-      assert.equal(survived, active, `${mode} ${seed}, active=${active}`);
-      if (!active && mode === "classic") assert.equal(player.elimination.cause, "cabin-fall");
+      if (!active) {
+        assert.equal(survived, false, `${mode} ${seed}: standing still survived`);
+        if (mode === "classic") assert.equal(player.elimination.cause, "cabin-fall");
+      } else { rides++; careful += survived; }
     }
   }
+  assert.ok(careful >= rides / 2, `careful passengers survived ${careful} of ${rides}`);
 });
 
 test("a private room honors explicit cabin choice and late joiners board in the doorless section", () => {
@@ -310,11 +316,40 @@ test("in the last ten seconds overhead lockers rain down, more and more, and tea
     const before = p.holdPanel;
     stepGame(g, new Map());
     if (!g.cabin) break;
-    for (const b of g.cabin.loose) if (b.ram && !launched.some((l) => l.id === b.id)) launched.push({ id: b.id, left: g.remaining });
+    for (const b of g.cabin.loose) if (b.kind === "bin" && !launched.some((l) => l.id === b.id)) launched.push({ id: b.id, left: g.remaining });
     if (before != null && p.holdPanel == null && p.lastHit?.startsWith("loose-")) torn = true;
   }
   assert.equal(launched.filter((l) => l.left > RUSH_SECONDS).length, 0, "no lockers before the finale");
   const early = launched.filter((l) => l.left > RUSH_SECONDS / 2).length, late = launched.length - early;
   assert.ok(launched.length >= 8 && late > early, `lockers ${early} then ${late}`);
   assert.ok(torn, "a locker never tore the hand off the rail");
+});
+
+test("one hand per rail, and the floor breaks up through the last ten seconds", async () => {
+  const { RUSH_SECONDS, FLOOR_COLS, FLOOR_ROWS, FLOOR_CRACK, floorTileCenter } = await import("../src/cabin.js");
+  const { game, player } = impact(5);
+  const other = addPlayer(game, "b", "B");
+  const id = CABIN_PANELS[4].id;
+  park(player, id); park(other, id);
+  assert.ok(toggleCabinHold(game, player.id, true));
+  assert.equal(cabinHandleAt(game.cabin, other, game.players), null, "a held rail is not free");
+  assert.equal(toggleCabinHold(game, other.id, true), false);
+  toggleCabinHold(game, player.id, false);
+  assert.ok(toggleCabinHold(game, other.id, true), "free again once let go");
+  // Before the finale the floor is whole; through it a growing share drops away.
+  assert.ok(!game.cabin.holes?.length);
+  game.elapsed = game.duration - RUSH_SECONDS - .2;
+  for (let i = 0; i < (RUSH_SECONDS - .05) / STEP && game.phase === "impact"; i++) {
+    Object.assign(player, { hp: 1e6, alive: true }); Object.assign(other, { hp: 1e6, alive: true });
+    stepGame(game, new Map());
+  }
+  const holes = game.cabin.holes;
+  assert.ok(holes.length >= FLOOR_COLS * FLOOR_ROWS * .3, `${holes.length} tiles gone`);
+  const [i, at] = holes[holes.length - 1], c = floorTileCenter(i);
+  const t = game.cabin.t;
+  game.cabin.t = at - FLOOR_CRACK / 2;
+  assert.equal(cabinFloorAt(game.cabin, c.x, c.z), CABIN_Y, "a cracking tile still holds");
+  game.cabin.t = at;
+  assert.equal(cabinFloorAt(game.cabin, c.x, c.z), -Infinity, "then it drops away");
+  game.cabin.t = t;
 });

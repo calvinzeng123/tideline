@@ -1,5 +1,5 @@
 import {
-  CABIN_PANELS, CABIN_PARTITIONS, cabinAirflow, cabinHandleAt, cabinHandlePoint, cabinPose, cabinSection,
+  CABIN_PANELS, CABIN_PARTITIONS, cabinAirflow, cabinHandleAt, cabinHandlePoint, cabinPose, cabinSection, railDoomed,
 } from "./cabin.js";
 
 // How hard the draught would pull at a rail once every warned door has also blown.
@@ -13,6 +13,7 @@ function chooseRail(game, cabin, p) {
   let best = null, cost = Infinity;
   for (const panel of CABIN_PANELS) {
     if (game.players.some((q) => q !== p && q.alive && q.space === p.space && q.holdPanel === panel.id)) continue;
+    if (railDoomed(cabin, panel.id)) continue;
     const rail = cabinHandlePoint(panel.id);
     const c = draughtAt(cabin, rail) * 3 + Math.hypot(rail.x - p.x, rail.z - p.z) * 0.15;
     if (c < cost) { cost = c; best = panel.id; }
@@ -29,11 +30,11 @@ export function cabinBotInput(game, p, toggleHold) {
   if (!plans.has(p)) plans.set(p, {});
   const memory = plans.get(p);
   // Re-plan when a door warning or opening changes the draught.
-  const key = cabin.open.length + "/" + cabin.warnings.map((w) => w.id).join(",");
+  const key = cabin.open.length + "/" + cabin.warnings.map((w) => w.id).join(",") + "/" + (cabin.holes?.length || 0);
   // Keep a rail that stays calm; move only when a warned door would put it in the stream.
   if (memory.key !== key || memory.rail == null) {
     memory.key = key;
-    if (memory.rail == null || draughtAt(cabin, cabinHandlePoint(memory.rail)) > 4) memory.rail = chooseRail(game, cabin, p);
+    if (memory.rail == null || draughtAt(cabin, cabinHandlePoint(memory.rail)) > 4 || railDoomed(cabin, memory.rail)) memory.rail = chooseRail(game, cabin, p);
   }
   if (memory.rail == null) return still;
   if (Number.isInteger(p.holdPanel)) {
@@ -42,7 +43,7 @@ export function cabinBotInput(game, p, toggleHold) {
     toggleHold(game, p.id, false);
   }
   const rail = cabinHandlePoint(memory.rail);
-  if (cabinHandleAt(cabin, p) === memory.rail && !(p.gripRest > 0) && toggleHold(game, p.id, true)) return still;
+  if (cabinHandleAt(cabin, p, game.players) === memory.rail && !(p.gripRest > 0) && toggleHold(game, p.id, true)) return still;
   const spot = { x: rail.x * 0.82, z: rail.z };
   const here = cabinSection(p.z), there = cabinSection(rail.z);
   if (here !== there) {

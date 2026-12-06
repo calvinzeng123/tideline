@@ -47,9 +47,31 @@ export function cabinPanelAt(x,z) {
   if (!(Math.abs(x)<W && Math.abs(z)<CABIN_LENGTH*.5)) return -1;
   return 2*Math.floor((z+CABIN_LENGTH*.5)/D) + Number(x>=0);
 }
-// The floor itself never fails: the danger is the open doors.
+// In the last seconds the floor breaks up: tiles crack, then fall away into the slipstream
+// (or onto the track). Each tile is 1.2 m across the cabin by 1.15 m along it.
+export const FLOOR_COLS = 6, FLOOR_ROWS = 32, FLOOR_TILE_W = CABIN_WIDTH/FLOOR_COLS, FLOOR_TILE_D = CABIN_LENGTH/FLOOR_ROWS;
+export const FLOOR_CRACK = 1.4, FLOOR_SHARE = .5;
+export function floorTileAt(x,z) {
+  if (!(Math.abs(x)<W && Math.abs(z)<CABIN_LENGTH*.5)) return -1;
+  const col=Math.min(FLOOR_COLS-1,Math.floor((x+W)/FLOOR_TILE_W)), row=Math.min(FLOOR_ROWS-1,Math.floor((z+CABIN_LENGTH*.5)/FLOOR_TILE_D));
+  return row*FLOOR_COLS+col;
+}
+export function floorTileCenter(i) {
+  return {x:-W+(i%FLOOR_COLS+.5)*FLOOR_TILE_W, z:-CABIN_LENGTH*.5+(Math.floor(i/FLOOR_COLS)+.5)*FLOOR_TILE_D};
+}
+// A rail whose standing tile is cracking or gone can no longer be held from the floor.
+export function railDoomed(cabin,id) {
+  const r=cabinHandlePoint(id);
+  if(!r || !cabin?.holes?.length) return false;
+  const tile=floorTileAt(r.x-Math.sign(r.x)*.43,r.z);
+  return cabin.holes.some(([i])=>i===tile);
+}
 export function cabinFloorAt(cabin,x,z) {
-  return cabinPanelAt(x,z)>=0 ? CABIN_Y : -Infinity;
+  const tile=floorTileAt(x,z);
+  if (tile<0) return -Infinity;
+  const holes=cabin?.holes;
+  if (holes) for (const [i,at] of holes) if (i===tile && cabin.t>=at) return -Infinity;
+  return CABIN_Y;
 }
 export function cabinCeilingAt(cabin,x,z) {
   return Number.isFinite(cabinFloorAt(cabin,x,z)) ? CABIN_CEILING : null;
@@ -58,11 +80,14 @@ export function cabinHandlePoint(id) {
   const p=CABIN_PANELS[id];
   return p && {x:p.col ? 3.53 : -3.53, y:CABIN_Y+1.35, z:p.z+(behindBulkhead(p.row) ? -1.35 : 1.48)};
 }
-export function cabinHandleAt(cabin,p) {
+// One hand per rail: a rail someone else already holds cannot be taken.
+export function cabinHandleAt(cabin,p,players=[]) {
   if (!cabin || !p?.alive || p.spectating || p.space==="safe" ||
       p.y<CABIN_Y-.12 || p.y>CABIN_Y+.65) return null;
+  const taken=new Set(players.filter(q=>q.id!==p.id && q.alive && q.space===p.space && q.holdPanel!=null).map(q=>q.holdPanel));
   let best=null, near=1.24;
   for (const panel of CABIN_PANELS) {
+    if (taken.has(panel.id)) continue;
     const handle=cabinHandlePoint(panel.id), d=Math.hypot(p.x-handle.x,p.z-handle.z);
     if (d<=near) { near=d; best=panel.id; }
   }
@@ -203,9 +228,11 @@ export function updateCabin(game,dt) {
     c.gain=Math.round((1+.5*pressure)*100)/100;
     c.suction=Math.round((1+.6*pressure)*100)/100;
     pose.ax*=c.gain; pose.az*=c.gain; pose.ay*=c.gain;
-    throwLuggage(c,game.elapsed,pressure);
   }
+  // Every ride spills luggage from the overhead bins, faster as the pressure builds.
+  throwLuggage(c,game.elapsed,Number.isFinite(game.pressure) ? game.pressure : 0);
   rushBins(c,game);
+  breakFloor(c,game);
   for(const body of c.loose) stepLoose(c,body,pose,dt);
   c.loose=c.loose.filter(b=>b.y>CABIN_Y-18);
   return pose;
@@ -305,6 +332,16 @@ function rushBins(c,game){
   const state=spills.get(c) ?? {next:2.5,serial:100};
   spills.set(c,state);
   state.rush ??= game.elapsed+.4;
+  const k0=1-left/RUSH_SECONDS;
+  // Cases and trolleys break free too and fly about the cabin in every direction.
+  state.chaos ??= game.elapsed;
+  while(game.elapsed>=state.chaos){
+    state.chaos+=.75-.45*k0;
+    const n=++state.serial, cart=n%3===0, a=phase(game.seed,n), speed=5+4*k0+(n%5)*.4;
+    const x=clamp(Math.sin(a*1.7)*(W-.6),-W+.5,W-.5), z=clamp(Math.cos(a*.9)*(CABIN_LENGTH/2-1.5),-CABIN_LENGTH/2+1,CABIN_LENGTH/2-1);
+    c.loose.push({id:n,kind:cart ? "cart" : "case",chaos:true,x,y:CABIN_Y+(cart ? 1.1 : 2.3),z,
+      vx:Math.sin(a)*speed,vy:1.5+(n%4)*.7,vz:Math.cos(a)*speed,yaw:a,rz:0,spin:(n%2 ? 1 : -1)*(3+2*k0),locked:false});
+  }
   if(game.elapsed<state.rush) return;
   const k=1-left/RUSH_SECONDS;
   state.rush=game.elapsed+1.6-1.0*k;
@@ -320,11 +357,29 @@ function rushBins(c,game){
     c.loose.push({id:++state.serial,kind:"bin",ram:true,x,y:CABIN_Y+1.72,z,
       vx:dx*speed,vy:-.4,vz:dz*speed,yaw:Math.atan2(dx,dz),rz:0,spin:(state.serial%2 ? 1 : -1)*1.6,locked:false});
   }
-  while(c.loose.length>26){
+  while(c.loose.length>34){
     const old=c.loose.findIndex(b=>!b.locked);
     if(old<0) break;
     c.loose.splice(old,1);
   }
+}
+// The floor gives way tile by tile through the last ten seconds, up to half of it. The order
+// is fixed by the ride's seed; each tile cracks for FLOOR_CRACK seconds before it drops.
+const floorOrders=new WeakMap();
+function breakFloor(c,game){
+  const left=game.remaining;
+  if(!(left>0 && left<=RUSH_SECONDS)) return;
+  c.holes ??= [];
+  let order=floorOrders.get(c);
+  if(!order){
+    let n=(game.seed ^ 0x9e3779b9)>>>0;
+    order=[...Array(FLOOR_COLS*FLOOR_ROWS).keys()];
+    for(let i=order.length-1;i>0;i--){n=(Math.imul(n,1664525)+1013904223)>>>0;const j=Math.floor(n/4294967296*(i+1));[order[i],order[j]]=[order[j],order[i]];}
+    floorOrders.set(c,order);
+  }
+  const k=1-left/RUSH_SECONDS;
+  const want=Math.floor(order.length*FLOOR_SHARE*Math.min(1,k*1.15));
+  while(c.holes.length<want) c.holes.push([order[c.holes.length],Math.round((c.t+FLOOR_CRACK)*1000)/1000]);
 }
 export function cabinBodyContact(c,p) {
   for(const b of c.loose) {
@@ -339,7 +394,9 @@ export function cabinBodyContact(c,p) {
     if(speed<.7)continue;
     const fraction=b.kind==="cart"?.76:b.kind==="bin"?.5:.40;
     return {key:"loose-"+b.id, body:b, vx:nx*(.28+speed*fraction),vz:nz*(.28+speed*fraction),
-      vy:Math.min(1.7,speed*.19),damage:Math.max(0,speed-2.8)*(b.kind==="cart"?2.8:1.1),
+      vy:Math.min(1.7,speed*.19),
+      // Flying cases and trolleys shove more than they hurt: the floor and the doors do the killing.
+      damage:b.chaos ? Math.max(0,speed-4)*.6 : Math.max(0,speed-2.8)*(b.kind==="cart"?2.8:1.1),
       // A ramming locker tears a hand off the rail.
       ...(b.ram ? {release:true, stun:.35} : {})};
   }

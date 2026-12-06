@@ -1003,7 +1003,7 @@ function updateInteraction(map, me, local) {
   if (isCabinRide(local.flight)) {
     activeDoor=null;
     const held=me.holdPanel!=null;
-    button.hidden=!me.alive || (!held && cabinHandleAt(local.cabin,me)==null);
+    button.hidden=!me.alive || (!held && cabinHandleAt(local.cabin,me,local.players)==null);
     const label=held ? "松开扶手" : "抓住扶手";
     button.querySelector("span").textContent=label;
     button.setAttribute("aria-label",label);
@@ -1376,7 +1376,7 @@ function updateHUD() {
     const sub=cabin.kind==="subway", door=sub ? "车门" : "舱门", part=sub ? "车厢段" : "舱段", wall=sub ? "隔断" : "隔板";
     detail=door + " " + opened + "/" + CABIN_DOORS.length + " 已开　脚下" + wind + (held ? (gripLeft != null ? "　握力 " + Math.round(gripLeft/GRIP_SECONDS*100) + "%" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : me.gripTime > 0.05 ? "　握力恢复中 " + Math.round((1 - me.gripTime/GRIP_SECONDS)*100) + "%" : "　双手自由"));
     if (phase==="impact" && local.remaining<=RUSH_SECONDS && local.remaining>0) {
-      objective="最后冲刺！头顶的行李柜整个砸下来，会把人撞向"+door+"——紧贴"+wall+"，看准再躲";
+      objective="最后冲刺！地板在一块块掉空，闪红的那块别站；行李柜和餐车乱飞，会把人撞向"+door+"——紧贴"+wall+"，看准再躲";
       distance=local.remaining.toFixed(1)+" s";
       urgent=true;
     } else if (warning) {

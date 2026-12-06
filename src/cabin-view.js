@@ -4,7 +4,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   CABIN_Y, CABIN_PANELS, CABIN_SEATS, CABIN_LOOSE_SHAPES, CABIN_ROWS, CABIN_LENGTH, CABIN_WIDTH,
   CABIN_DOORS, CABIN_PARTITIONS, PARTITION_GAP, PARTITION_DEPTH, DOOR_HALF, DOOR_HEIGHT,
-  cabinHandlePoint, cabinPose, cabinAirflow
+  cabinHandlePoint, cabinPose, cabinAirflow,
+  FLOOR_COLS, FLOOR_ROWS, FLOOR_TILE_W, FLOOR_TILE_D, floorTileCenter,
 } from "./cabin.js";
 import { createFlightBackdrop } from "./flight-view.js";
 import { createTunnelBackdrop } from "./tunnel-view.js";
@@ -568,6 +569,33 @@ export function createCabinView(scene,seed,kind="plane") {
     light.position.set(0,Y+2.94,(row-(CABIN_ROWS-1)/2)*CABIN_PANELS[0].d);
     root.add(light);return light;
   });
+  // The breaking floor: a tile glows red and shakes while it cracks, then is gone, open to
+  // the sky below the plane (or the dark track bed under the train).
+  const tileGeo=new T.BoxGeometry(FLOOR_TILE_W-.04,.03,FLOOR_TILE_D-.04);
+  const holeMat=new T.MeshBasicMaterial({color:subway ? 0x07090b : 0xbcd6ea,toneMapped:false});
+  const crackMat=new T.MeshBasicMaterial({color:0xff3b1f,transparent:true,opacity:.6,depthWrite:false,toneMapped:false});
+  const holeTiles=new T.InstancedMesh(tileGeo,holeMat,FLOOR_COLS*FLOOR_ROWS), crackTiles=new T.InstancedMesh(tileGeo,crackMat,FLOOR_COLS*FLOOR_ROWS);
+  holeTiles.frustumCulled=crackTiles.frustumCulled=false;
+  holeTiles.count=crackTiles.count=0;
+  root.add(holeTiles,crackTiles);
+  const tileAt=new T.Object3D();
+  function updateFloor(state,elapsed){
+    let holes=0,cracks=0;
+    for(const [i,at] of state?.holes||[]){
+      const c=floorTileCenter(i);
+      if(elapsed>=at){
+        tileAt.position.set(c.x,Y+.008,c.z);tileAt.rotation.set(0,0,0);tileAt.updateMatrix();
+        holeTiles.setMatrixAt(holes++,tileAt.matrix);
+      }else{
+        const shake=Math.sin(elapsed*37+i)*.02;
+        tileAt.position.set(c.x+shake,Y+.012,c.z);tileAt.rotation.set(shake*.6,0,-shake*.6);tileAt.updateMatrix();
+        crackTiles.setMatrixAt(cracks++,tileAt.matrix);
+      }
+    }
+    holeTiles.count=holes;crackTiles.count=cracks;
+    holeTiles.instanceMatrix.needsUpdate=crackTiles.instanceMatrix.needsUpdate=true;
+    crackMat.opacity=.35+.4*(.5+.5*Math.sin(elapsed*16));
+  }
   const loose=new Map();
   let lastClock=null;
   function update(state,elapsed=state?.t??0,clock=elapsed) {
@@ -606,6 +634,7 @@ export function createCabinView(scene,seed,kind="plane") {
       bay.sling.rotation.z=clamp(-(pose.ax+air.ax*.4)*.052,-.7,.7)+Math.sin(clock*4+p.id)*.085*extension;
       bay.sling.rotation.x=clamp((pose.az+air.az*.4)*.05,-.6,.6)+Math.cos(clock*3.3+p.id)*.08*extension;
     }
+    updateFloor(state,elapsed);
     for(const o of state?.loose||[]){
       if(!loose.has(o.id)){const mesh=looseModel(o.kind,primitive,m);root.add(mesh);loose.set(o.id,mesh);}
       const mesh=loose.get(o.id);mesh.visible=o.y>Y-35;
@@ -618,6 +647,7 @@ export function createCabinView(scene,seed,kind="plane") {
     root.traverse(o=>{if(o.geometry)o.geometry.dispose();});
     for(const bay of bays){bay.warningMaterial.dispose();bay.hatch?.userData.lampMat.dispose();}
     Object.values(m).forEach(material=>material.dispose());
+    tileGeo.dispose();holeMat.dispose();crackMat.dispose();holeTiles.dispose();crackTiles.dispose();
     primitive.dispose();textures.dispose();
   }
   return {update,dispose};
