@@ -385,32 +385,40 @@ function editTouchLayout() {
     returnFromTouchEditor();
   }, returnFromTouchEditor);
 }
+// One segmented control per setting: every choice is visible and one tap away.
+function choice(id, label, options, value) {
+  return '<div class="setting-row"><span>' + label + '</span><div class="segmented" role="radiogroup" aria-label="' + label + '" data-setting="' + id + '">' +
+    options.map(([v, text]) => '<button type="button" role="radio" data-value="' + v + '" aria-checked="' + (v === value) + '">' + text + "</button>").join("") +
+    "</div></div>";
+}
 function settings() {
   show(
     "设置",
     "SETTINGS",
-    '<label class="setting-row">画质<select id="quality"><option value="auto">自适应</option><option value="low">流畅</option><option value="high">高画质</option></select></label><div class="setting-row"><span>环境与提示音</span><button class="button secondary" data-action="sound">' +
-      icon(sound ? "sound" : "mute") +
-      (sound ? "已开启" : "已关闭") +
-      '</button></div><label class="setting-row">视角<select id="camera-mode"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><label class="setting-row">电脑队员名牌<select id="bot-labels"><option value="hide">隐藏</option><option value="show">显示</option></select></label><div class="setting-row"><span>手机操作</span><button class="button secondary" data-action="touch-layout">自定义触控布局</button></div>',
+    '<div class="settings-grid"><section class="setting-group"><h3>' + icon("crosshair") + '画面</h3>' +
+      choice("quality", "画质", [["low", "流畅"], ["auto", "自适应"], ["high", "高画质"]], quality) +
+      choice("camera", "视角", [["third", "第三人称"], ["first", "第一人称"]], input.view.firstPerson ? "first" : "third") +
+      choice("bot-labels", "电脑队员名牌", [["show", "显示"], ["hide", "隐藏"]], input.view.hideBotLabels ? "hide" : "show") +
+      '</section><section class="setting-group"><h3>' + icon(sound ? "sound" : "mute") + '声音与操作</h3>' +
+      choice("sound", "环境与提示音", [["on", "开"], ["off", "关"]], sound ? "on" : "off") +
+      '<div class="setting-row"><span>手机触控按键</span><button class="button secondary" data-action="touch-layout">' + icon("grid") + '自定义布局</button></div>' +
+      '<p class="setting-note">设置自动保存在这台设备上。</p></section></div>',
     "settings",
   );
-  $("#camera-mode").value = input.view.firstPerson ? "first" : "third";
-  $("#camera-mode").onchange = (e) => {
-    input.view.firstPerson = e.target.value === "first";
-    save("camera", e.target.value);
+  const apply = {
+    quality: (v) => { quality = v; save("quality", v); world?.setQuality(v); },
+    camera: (v) => { input.view.firstPerson = v === "first"; save("camera", v); },
+    "bot-labels": (v) => { input.view.hideBotLabels = v === "hide"; save("bot-labels", v); },
+    sound: (v) => { if ((v === "on") !== sound) toggleSound(v === "on"); },
   };
-  $("#bot-labels").value = input.view.hideBotLabels ? "hide" : "show";
-  $("#bot-labels").onchange = (e) => {
-    input.view.hideBotLabels = e.target.value === "hide";
-    save("bot-labels", e.target.value);
-  };
-  $("#quality").value = quality;
-  $("#quality").onchange = (e) => {
-    quality = e.target.value;
-    save("quality", quality);
-    world?.setQuality(quality);
-  };
+  for (const group of body.querySelectorAll(".segmented")) {
+    group.onclick = (e) => {
+      const b = e.target.closest("button[data-value]");
+      if (!b) return;
+      for (const o of group.children) o.setAttribute("aria-checked", String(o === b));
+      apply[group.dataset.setting](b.dataset.value);
+    };
+  }
 }
 function profile() {
   show(

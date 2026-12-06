@@ -2697,3 +2697,38 @@ body.warden .mobile-controls, body.warden .touch-controls { display: none; }
   #island-outcome h3 { font-size: 14px; }
   #outcome-members, #outcome-members.course-ranking { font-size: 11px; }
 }
+
+/* Settings: two labelled groups of segmented choices; side by side wherever there is room. */
+#modal:has(.settings-grid) { width: min(460px, calc(100vw - 28px)); }
+.settings-grid { display: grid; gap: 14px; }
+.setting-group { background: #101815; border: 1px solid #36443b; padding: 4px 14px 6px; }
+.setting-group h3 {
+  display: flex; align-items: center; gap: 7px;
+  margin: 8px 0 4px; font-size: 12px; letter-spacing: .12em; color: var(--lime);
+}
+.setting-group h3 svg { width: 16px; height: 16px; }
+.setting-group .setting-row { padding: 9px 0; gap: 10px; }
+.setting-group .setting-row:first-of-type { border-top: 0; }
+.setting-group .setting-row > span { font-size: 14px; color: #dfe7e0; white-space: nowrap; }
+.setting-group .button { min-height: 34px; padding: 4px 12px; font-size: 13px; }
+.segmented { display: inline-flex; border: 1px solid #58665d; background: #0b1210; padding: 2px; gap: 2px; flex-shrink: 0; }
+.segmented button {
+  min-height: 32px; min-width: 52px; padding: 2px 11px; border: 0; background: transparent;
+  color: #b8c4bc; font: inherit; font-size: 13px; cursor: pointer;
+}
+.segmented button:hover { color: #f3f7f1; background: #1c2a25; }
+.segmented button[aria-checked="true"] { background: var(--lime); color: #0e1512; font-weight: 700; }
+.segmented button:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
+dialog p.setting-note { font-size: 12px; color: #7f8e85; margin: 8px 0 4px; }
+@media (min-width: 760px), (max-height: 540px) and (orientation: landscape) {
+  #modal:has(.settings-grid) { width: min(820px, calc(100vw - 28px)); }
+  .settings-grid { grid-template-columns: 1fr 1fr; align-items: start; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #modal:has(.settings-grid) { padding: 10px 18px 14px; }
+  #modal:has(.settings-grid) .modal-top { float: right; border: 0; margin: 0; padding: 0; }
+  #modal:has(.settings-grid) .modal-top > span { display: none; }
+  #modal:has(.settings-grid) h2 { font-size: 20px; margin: 4px 0 10px; }
+  .setting-group .setting-row { padding: 6px 0; }
+  .segmented button { min-height: 30px; min-width: 44px; padding: 2px 8px; }
+}
