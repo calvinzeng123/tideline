@@ -205,3 +205,59 @@ button.radar {
 }
 .item-bar-grid { gap: 6px; }
 #item-bar { border-radius: 16px; }
+
+/* In the round the controls leave no trace: no fill, no rim, no blur, no shadow box; only
+   their icons and labels, lifted off the scene by a soft text shadow. The stick keeps a
+   faint ring so a thumb can find its centre. */
+#game :is(.glass-icon, #jump, #door-action, #use-item, #item-swap, #crew-signal, button.radar,
+  #spectate-panel, #spectate-panel button, #watch-list button, .item-bar-grid button, .item-bar-head button):not(#_) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: none;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 8px rgba(0, 0, 0, 0.45);
+}
+#game :is(.glass-icon, #jump, #door-action, #use-item, #item-swap, #crew-signal) svg,
+#game #use-item .use-icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 6px rgba(0, 0, 0, 0.4)); }
+#game :is(.glass-icon, #jump, #door-action, #use-item, #item-swap, #spectate-panel button, .item-bar-grid button):not(#_):hover {
+  background: transparent; border-color: transparent; box-shadow: none; transform: none;
+}
+#game :is(#jump, #door-action, #use-item, #item-swap, .glass-icon):not(#_):active { transform: scale(0.9); }
+#game #stick:not(#_) {
+  background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+#game #stick:not(#_) i {
+  background: rgba(255, 255, 255, 0.16); border: 0; box-shadow: none;
+}
+#game #use-item:not(#_) .use-name { color: #fff; }
+#game #use-item:not(#_) .use-icon { color: #ffe28a; }
+#game #use-item:not(#_) .use-count, #game #use-item:not(#_) kbd {
+  background: transparent; border: 0; color: #ffe28a; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+#game #use-item.empty:not(#_) { opacity: 0.75; }
+#game #item-swap:not(#_) { color: #ffe9a6; }
+#game #item-swap[aria-expanded="true"]:not(#_) { color: #f4d35e; }
+/* The quick bar keeps a plain dark sheet so its labels read; its tiles are bare. */
+#game #item-bar:not(#_) {
+  background: rgba(8, 14, 12, 0.55); border-color: transparent; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+#game .item-bar-grid button.carried:not(#_) small,
+#game .item-bar-grid button.carried:not(#_) b { color: var(--lime); }
+#game .item-bar-grid button.carried:not(#_) { box-shadow: inset 0 -2px 0 var(--lime); }
+#game .item-bar-grid button.owned:not(#_) small { color: #ffe28a; }
+#game #watch-list:not(#_) { background: rgba(8, 14, 12, 0.5); border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+#game #watch-list button[aria-pressed="true"]:not(#_) { box-shadow: inset 0 -2px 0 var(--lime); }
+#game #use-item::before { background: conic-gradient(rgba(0, 0, 0, 0.35) calc(var(--cd, 0) * 360deg), transparent 0); }
+
+/* Dragging a lens magnifies what it passes over, as on iOS. */
+.segmented button, .shop-tabs.segmented button, .topbar nav button { transform-origin: center; }
+:is(.segmented, .topbar nav).drag button.magnified {
+  transform: scale(1.22);
+  color: #fff;
+  transition: transform 0.25s var(--glass-spring), color 0.2s;
+}

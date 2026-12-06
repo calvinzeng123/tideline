@@ -104,6 +104,7 @@ function enhance(track) {
     const centre = left + lens.offsetWidth / 2;
     const under = options(track).find((b) => centre >= b.offsetLeft && centre < b.offsetLeft + b.offsetWidth);
     if (under) lens.style.width = under.offsetWidth + "px";
+    for (const b of options(track)) b.classList.toggle("magnified", b === under);
   });
   const finish = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -111,6 +112,7 @@ function enhance(track) {
     drag = null;
     track.classList.remove("drag");
     lens.classList.remove("dragging");
+    for (const b of options(track)) b.classList.remove("magnified");
     if (!moved) return;
     const centre = lens.offsetLeft + lens.offsetWidth / 2;
     let best = null, gap = Infinity;
