@@ -575,8 +575,14 @@ function cameraPlayer(snapshot = state) {
   const own = snapshot.players.find((p) => p.id === session?.id);
   return (following && own?.spectating && spectator(snapshot)) || own;
 }
+// Knocked out in a field round, a player stands on the lookout tower beside the field: the
+// scene stays the field even when nobody is left on it to follow.
+function onTower(snapshot = state) {
+  const own = snapshot?.players.find((p) => p.id === session?.id);
+  return Boolean(following && overview && own?.spectating && snapshot.mapKind === "field");
+}
 function localScene(snapshot, player) {
-  const space = player?.space || snapshot.mapKind;
+  const space = onTower(snapshot) ? "field" : player?.space || snapshot.mapKind;
   const inHarbor = space === "safe" && snapshot.mapKind === "field";
   const local = inHarbor ? {
     ...snapshot, ...snapshot.safeWorld, seed: snapshot.safeSeed,
@@ -591,7 +597,7 @@ function localScene(snapshot, player) {
 }
 function currentMap(snapshot = state) {
   const player = cameraPlayer(snapshot);
-  return player?.space === "safe" && snapshot.mapKind === "field"
+  return player?.space === "safe" && snapshot.mapKind === "field" && !onTower(snapshot)
     ? getMap(snapshot.safeSeed, "safe") : getMap(snapshot.seed, snapshot.flight ? airKind(snapshot.flight) : snapshot.mapKind);
 }
 function mapSummary() {
@@ -688,7 +694,8 @@ function processState(next) {
   settleItemUse(next, own);
   // Once a knocked-out responder reaches the outpost gallery, cut to the live field.
   const outKey = own?.spectating && own.elimination && next.mapKind === "field" ? next.round + "/" + own.elimination.elapsed : "";
-  if (outKey && outKey !== autoFollowed && spectator(next)) {
+  const towerRound = !isCabinRide(next.flight);
+  if (outKey && outKey !== autoFollowed && (towerRound || spectator(next))) {
     autoFollowed = outKey;
     following = true;
     // Lifted onto the watch tower by the field, 45 degrees down onto the action. Inside a
@@ -696,11 +703,12 @@ function processState(next) {
     overview = !isCabinRide(next.flight);
   }
   // A knocked-out player never sits on the far safe island during a round: they keep watching live.
-  if (own?.spectating && next.mapKind === "field" && !following && spectator(next)) {
+  if (own?.spectating && next.mapKind === "field" && !following && (towerRound || spectator(next))) {
     following = true;
-    overview = !isCabinRide(next.flight);
+    overview = towerRound;
   }
-  if (next.mapKind !== "field" || !own?.spectating || !spectator(next)) following = overview = false;
+  // With the last runner down there is nobody to chase, but the tower still looks on.
+  if (next.mapKind !== "field" || !own?.spectating || !(spectator(next) || (overview && towerRound))) following = overview = false;
   const subject = cameraPlayer(next);
   const map = currentMap(next);
   const fractured = map.mapKind === "field" && Boolean(next.collapse);
@@ -1257,6 +1265,8 @@ function updateHUD() {
   const fromTower = local.mapKind === "safe" && state.mapKind === "field";
   $("#spectate-panel").hidden = !waiting;
   document.body.classList.toggle("observing", watching);
+  // On the tower the stick and jump stay: a spectator walks it.
+  document.body.classList.toggle("on-tower", watching && overview);
   if (waiting) {
     $("#observer-label").textContent = watching ? (overview ? "瞭望塔观战" : "跟随观战") : "安全岛";
     $("#spectate-call").textContent = watching ? (overview ? "在塔上自由走动 · 拖动转视角 · ＋－ 拉远拉近" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");

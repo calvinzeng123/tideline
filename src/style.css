@@ -1826,7 +1826,7 @@ button.radar {
   }
 }
 
-body.observing .touch-controls {
+body.observing:not(.on-tower) .touch-controls {
   display: none;
 }
 #hazard-lens {
