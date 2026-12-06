@@ -2535,9 +2535,11 @@ dialog p.setup-note {
 .course-energy em { font: 600 14px var(--mono); font-style: normal; color: #fff3cf; min-width: 70px; text-align: right; }
 .course-traps {
   display: grid;
-  grid-template-columns: repeat(9, minmax(64px, 1fr));
+  grid-template-columns: repeat(10, minmax(60px, 1fr));
   gap: 6px;
 }
+.course-traps button.heavy { background: linear-gradient(#5a1a0e, #2c120a); border-color: #ff7a3a; color: #ffd9b8; }
+.course-traps button.heavy[aria-pressed="true"] { background: #ff8a3a; color: #1b0c06; border-color: #ffe0c0; }
 .course-traps button {
   position: relative;
   display: grid;

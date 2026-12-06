@@ -5,7 +5,7 @@ import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flight
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove, fireCost, trapRest } from "./course.js";
 import {
   DISASTERS,
   G,
@@ -1402,14 +1402,15 @@ export function fireTrap(game, id, trapId) {
   if (!c || c.id !== CASTLE_ID || game.phase !== "impact" || !wardenOf(game, id)) return false;
   const trap = c.traps.find((t) => t.id === trapId);
   if (!trap) return false;
-  if (!trapReady(trap, c.t) || c.energy < FIRE_COST) {
-    c.notice = { t: Math.round(c.t * 100) / 100, text: c.energy < FIRE_COST ? "能量不足" : "机关还在冷却" };
+  const cost = fireCost(trap.kind);
+  if (!trapReady(trap, c.t) || c.energy < cost) {
+    c.notice = { t: Math.round(c.t * 100) / 100, text: c.energy < cost ? "能量不足" : "机关还在冷却" };
     return false;
   }
   const def = trapById[trap.kind];
   trap.firedAt = Math.round(c.t * 1000) / 1000;
-  trap.readyAt = trap.firedAt + def.warn + def.run + 2.2;
-  c.energy -= FIRE_COST;
+  trap.readyAt = trap.firedAt + def.warn + def.run + trapRest(trap.kind);
+  c.energy -= cost;
   return true;
 }
 function courseTick(game, dt) {

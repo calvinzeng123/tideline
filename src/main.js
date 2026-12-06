@@ -1559,7 +1559,7 @@ function courseHud(local, me, time) {
     const kind = trapById[courseTools.kind];
     objective = local.phase === "warning"
       ? "布置阶段：选好机关，点击地面放置。挑战者还被关在城门后"
-      : "看准挑战者的位置，点击机关触发（每次 " + FIRE_COST + " 能量）";
+      : "看准挑战者的位置，点击机关触发（每次 " + FIRE_COST + " 能量，龙焰 " + trapById.dragon.fire + "）";
     distance = local.phase === "warning" ? time + " s" : "";
     detail = "当前：" + (kind ? kind.name + "（" + kind.cost + " 能量）" : "未选机关") + "　机关 " + c.traps.length + "/" + MAX_TRAPS + (matchMedia("(pointer:coarse)").matches ? "　单指拖动地图 · 双指缩放旋转" : "　WASD 平移视角 · 拖动旋转 · 滚轮缩放");
     if (c.notice && c.t - c.notice.t < 1.6) { objective = c.notice.text; urgent = true; }
@@ -1747,7 +1747,7 @@ function courseToolPanel(local, me) {
     el.id = "course-tools";
     el.className = "course-tools";
     el.innerHTML = '<div class="course-energy"><b>能量</b><span><i></i></span><em></em></div><div class="course-traps">' +
-      TRAPS.map((t, i) => '<button type="button" data-trap="' + t.id + '"><kbd>' + (i + 1) + '</kbd><span class="trap-icon">' + t.icon + '</span><b>' + t.name + '</b><small>' + t.cost + '</small></button>').join("") + "</div>" +
+      TRAPS.map((t, i) => '<button type="button" data-trap="' + t.id + '"' + (t.cost >= ENERGY_MAX ? ' class="heavy"' : "") + '><kbd>' + ((i + 1) % 10) + '</kbd><span class="trap-icon">' + t.icon + '</span><b>' + t.name + '</b><small>' + t.cost + '</small></button>').join("") + "</div>" +
       '<p class="course-help">点击地面放置所选机关 · 点击已放置的机关触发</p>';
     el.addEventListener("pointerdown", (e) => e.stopPropagation());
     el.addEventListener("click", (e) => {
@@ -1845,7 +1845,7 @@ canvas.addEventListener("wheel", (e) => {
 }, { passive: false });
 window.addEventListener("keydown", (e) => {
   if (!wardenLocal() || modal.open) return;
-  const n = Number(e.key);
+  const n = e.key === "0" ? 10 : Number(e.key);
   if (n >= 1 && n <= TRAPS.length) courseTools.kind = TRAPS[n - 1].id;
 });
 

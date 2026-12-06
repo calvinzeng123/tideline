@@ -1,5 +1,5 @@
 import * as T from "three";
-import { CASTLE_ID, RACE_ID, WALL_ID, PLANK_ID, PAD_SIZE, PLANK_W, plankSpan, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, cellCenter, TRAPS, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH, WALL_HALF, WALL_TOP } from "./course.js";
+import { CASTLE_ID, RACE_ID, WALL_ID, PLANK_ID, PAD_SIZE, PLANK_W, plankSpan, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, cellCenter, TRAPS, DRAGON_DEPTH, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH, WALL_HALF, WALL_TOP } from "./course.js";
 
 // The obstacle courses in Three.js: platforms and castle masonry with the project's PBR
 // materials, a moving sea, decorations, the race machines, and the castle's traps both
@@ -803,6 +803,20 @@ export function createCourseView(scene, id) {
     } else if (b.model === "spikes") {
       const cone = keep(new T.ConeGeometry(0.16, 0.9, 6));
       for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) add(g, cone, m.steel, -1.2 + i * 0.6, 0, -1.2 + j * 0.6);
+    } else if (b.model === "flame") {
+      // Sheets of fire across the corridor: additive cones that flicker, plus a hot core.
+      const cone = keep(new T.ConeGeometry(0.55, 2.6, 7, 1, true));
+      const outer = flameMats[0], inner = flameMats[1];
+      const cols = Math.max(4, Math.round(b.w / 0.9)), rows = Math.round(b.d / 0.9);
+      const flames = [];
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+        const x = -b.w / 2 + (i + 0.5) * b.w / cols, z = -b.d / 2 + (j + 0.5) * b.d / rows;
+        const f = add(g, cone, (i + j) % 3 ? outer : inner, x, -b.h / 2 + 1.3, z);
+        f.userData.seed = i * 7.3 + j * 3.1;
+        flames.push(f);
+      }
+      g.userData.flames = flames;
+      g.userData.w = b.w;
     } else if (b.model === "anvil") {
       box(g, m.iron, 0, 0, 0, b.w, b.h, b.d);
       box(g, m.iron, 0, b.h / 2 + 0.25, 0, b.w * 0.6, 0.5, b.d * 0.6);
@@ -825,7 +839,19 @@ export function createCourseView(scene, id) {
       rod.position.x = (b.originX - b.x) / 2;
     } else if (b.model === "dart") g.rotation.y = b.vx > 0 ? Math.PI : 0;
     else if (b.model === "spikes") g.scale.y = Math.max(0.01, b.h / 0.9);
+    else if (b.model === "flame") {
+      const now = performance.now() / 1000, w = g.userData.w, from = b.side * w / 2;
+      for (const f of g.userData.flames) {
+        // The jet reaches across from the dragon's side of the corridor.
+        const along = (from - f.position.x) * b.side / w;
+        const lit = b.reach >= 1 - along ? 1 : 0;
+        const k = lit * b.fade * (0.75 + 0.35 * Math.sin(now * 17 + f.userData.seed));
+        f.scale.set(0.8 + 0.3 * k, Math.max(0.01, k), 0.8 + 0.3 * k);
+        f.visible = k > 0.02;
+      }
+    }
   }
+  const flameMats = [0xff5a14, 0xffd23a].map((color) => own(new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide })));
   const bodyPool = new Map();
 
   // ---- Dormant traps (what the warden has set) ----
@@ -894,6 +920,26 @@ export function createCourseView(scene, id) {
       g.userData.pit = pit;
     } else if (trap.kind === "spikes") {
       box(g, m.iron, trap.x, trap.floor + 0.02, trap.z, 3, 0.04, 3, 0.6);
+    } else if (trap.kind === "dragon") {
+      // A stone dragon's head set in the wall, jaws towards the corridor.
+      const head = new T.Group(), s = trap.side;
+      head.position.set(wallX, trap.floor + 2.1, trap.z);
+      head.rotation.y = s > 0 ? Math.PI : 0;
+      box(head, m.granite, 0.35, 0.25, 0, 1.3, 1.2, 1.5);
+      box(head, m.granite, 1.25, 0.4, 0, 1.1, 0.55, 1.1);
+      box(head, m.granite, 1.15, -0.32, 0, 1.0, 0.3, 1.0);
+      const hornGeo = keep(new T.ConeGeometry(0.16, 0.9, 6));
+      for (const z of [-0.5, 0.5]) {
+        const horn = add(head, hornGeo, m.iron, 0.05, 1.05, z);
+        horn.rotation.z = 0.6;
+      }
+      const eyeMat = new T.MeshBasicMaterial({ color: 0x4a1a10 });
+      for (const z of [-0.42, 0.42]) box(head, eyeMat, 0.95, 0.62, z, 0.18, 0.14, 0.12);
+      const maw = box(head, eyeMat, 1.72, 0.05, 0, 0.1, 0.32, 0.8);
+      g.add(head);
+      g.userData.eyes = eyeMat;
+      g.userData.maw = maw;
+      box(g, m.iron, trap.cx, trap.floor + 0.02, trap.z, trap.hw * 2, 0.04, DRAGON_DEPTH, 0.35);
     }
     root.add(g);
     return g;
@@ -1118,6 +1164,7 @@ export function createCourseView(scene, id) {
       g.userData.plate.material.opacity = live ? 0.95 : 0.75;
       if (g.userData.idle) g.userData.idle.visible = !live;
       if (g.userData.rotor) g.userData.rotor.rotation.x += live && live.u >= 0 ? 0.6 : 0.02;
+      if (g.userData.eyes) g.userData.eyes.color.setHex(live ? (Math.sin(clock * 20) > 0 ? 0xffd23a : 0xff3a14) : ready ? 0xb2381c : 0x4a1a10);
       if (g.userData.leaves) {
         const hole = frame?.holes?.find((h) => h.key === "hole" + trap.id);
         const open = hole ? hole.open : 0;
@@ -1146,7 +1193,7 @@ export function createCourseView(scene, id) {
       u.clock.value = clock;
       u.size.value.set(w.w, w.d);
       u.shadow.value = w.style === "shadow" ? 1 : 0;
-      u.tint.value.set(w.style === "mint" ? "#78f1c5" : "#ff9e34");
+      u.tint.value.set(w.style === "mint" ? "#78f1c5" : w.style === "fire" ? "#ff3418" : "#ff9e34");
     }
     // Fan wind.
     const zones = frame?.zones ?? [];

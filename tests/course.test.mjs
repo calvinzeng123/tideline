@@ -76,7 +76,7 @@ test("the castle warden alone may place and spring traps, within energy, spacing
   c.energy = 1;
   assert.equal(placeTrap(g, "c", "darts", 0, -60), false);
   assert.equal(c.notice.text, "能量不足");
-  assert.ok(TRAPS.length === 9);
+  assert.ok(TRAPS.length === 10);
 });
 
 test("a sprung trapdoor opens a hole in the floor, then shuts", () => {
@@ -315,4 +315,32 @@ test("shark tag: one shark is picked and penned, a touch turns a runner, and all
   assert.equal(g.phase, "intermission");
   assert.equal(g.lastOutcome.course.verdict, "sharks");
   assert.deepEqual(g.lastOutcome.survivors, [shark.id]);
+});
+
+test("the dragon takes a full charge, burns the whole corridor strip and costs a life inside it", () => {
+  const g = castleRoom();
+  const c = g.course, L = courseLayout(CASTLE_ID);
+  c.energy = ENERGY_MAX - 1;
+  assert.equal(placeTrap(g, "c", "dragon", 0, -40), false, "needs a full charge");
+  c.energy = ENERGY_MAX;
+  assert.ok(placeTrap(g, "c", "dragon", 0, -40));
+  assert.equal(c.energy, 0);
+  const trap = c.traps.at(-1);
+  next(g);
+  const a = g.players.find((q) => q.id === "a"), b = g.players.find((q) => q.id === "b");
+  c.energy = trapById.dragon.fire - 1;
+  assert.equal(fireTrap(g, "c", trap.id), false, "firing it costs more than a light trap");
+  c.energy = ENERGY_MAX;
+  assert.ok(fireTrap(g, "c", trap.id));
+  assert.equal(c.energy, ENERGY_MAX - trapById.dragon.fire);
+  const livesA = c.runners.a.lives, livesB = c.runners.b.lives;
+  for (let i = 0; i < (trapById.dragon.warn + 1) / STEP; i++) {
+    if (c.runners.a.lives === livesA) { put(a, L, trap.cx + trap.side * (trap.hw - 0.8), trap.z + 2); a.grace = 0; }
+    put(b, L, trap.cx, trap.z + 6); b.grace = 0;
+    stepGame(g, new Map());
+  }
+  assert.equal(c.runners.a.lives, livesA - 1, "burnt in the strip");
+  assert.equal(c.runners.b.lives, livesB, "safe just outside it");
+  for (let i = 0; i < 4 / STEP; i++) stepGame(g, new Map());
+  assert.equal(fireTrap(g, "c", trap.id), false, "a long rest after the blast");
 });

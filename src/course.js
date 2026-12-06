@@ -368,7 +368,13 @@ export const TRAPS = Object.freeze([
   { id: "sweeper", name: "横扫棍", icon: "⟲", cost: 28, warn: 0.5, run: 6, tip: "低位旋转棍，跳过它" },
   { id: "anvil", name: "落锤", icon: "▼", cost: 22, warn: 0.8, run: 1.6, tip: "铁锤从天而降，看影子躲开" },
   { id: "fan", name: "大风扇", icon: "✣", cost: 20, warn: 0.5, run: 4, tip: "强风把人往一侧吹" },
+  // The heavy one: a whole charge to set, a big bite to fire, a long rest after.
+  { id: "dragon", name: "龙焰", icon: "♨", cost: 100, fire: 30, cooldown: 10, warn: 1.2, run: 3, tip: "石龙喷火烧满整段走廊，挡在里面直接掉一条命" },
 ]);
+export const DRAGON_DEPTH = 7;
+// What firing a trap costs, and how long it rests once it has run.
+export const fireCost = (kind) => trapById[kind]?.fire ?? FIRE_COST;
+export const trapRest = (kind) => trapById[kind]?.cooldown ?? COOLDOWN;
 export const trapById = Object.fromEntries(TRAPS.map((t) => [t.id, t]));
 export const ENERGY_MAX = 100;
 export const FIRE_COST = 6;
@@ -526,6 +532,14 @@ const TRAP_FX = {
     const y = trap.floor + 0.7 + 9 * fall + 9 * lift;
     body(f, "anvil" + trap.id, "anvil", "box", trap.x, y, trap.z, { w: 2.6, h: 1.4, d: 2.6 }, 0, u < 0.32 ? -28 : 0, 0,
       { active: u < 0.36, lethal: "anvil", radial: true, lift: 2, power: 0.6 });
+  },
+  dragon(f, trap, L, { u, s, warn, def }) {
+    const w = trap.hw * 2;
+    if (u < 0) { stripe(f, "tw" + trap.id, trap.cx, trap.z, w, DRAGON_DEPTH, 0.5 + 0.5 * (s / warn), "fire"); return; }
+    // The jet crosses the corridor from the dragon's mouth in a third of a second, then holds.
+    const reach = Math.min(1, u / 0.3), fade = Math.min(1, (def.run - u) / 0.3);
+    body(f, "dragon" + trap.id, "flame", "box", trap.cx, trap.floor + 1.4, trap.z, { w, h: 2.8, d: DRAGON_DEPTH }, 0, 0, 0,
+      { active: u > 0.12 && fade > 0.3, lethal: "fire", reach, fade, side: trap.side, power: 0.4, lift: 2.5 });
   },
   fan(f, trap, L, { u }) {
     const push = -trap.side;
@@ -850,10 +864,11 @@ export function wardenMove(game, random = Math.random) {
   const lead = runners.reduce((m, p) => Math.min(m, p.z), 0);
   if (game.phase === "impact") {
     for (const trap of c.traps) {
-      if (!trapReady(trap, c.t) || c.energy < FIRE_COST) continue;
+      if (!trapReady(trap, c.t) || c.energy < fireCost(trap.kind)) continue;
       const near = runners.some((p) => {
         const ahead = p.z - trap.z, wide = Math.abs(p.x - trap.cx) < trap.hw + 1;
         const [lo, hi] = trap.kind === "boulder" ? [3, 10] : trap.kind === "anvil" ? [2.6, 4.4]
+          : trap.kind === "dragon" ? [-1, 5.5]
           : trap.kind === "pendulum" || trap.kind === "sweeper" ? [0.5, 4.5] : [1.6, 3.8];
         return wide && ahead > lo && ahead < hi;
       });
