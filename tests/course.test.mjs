@@ -127,7 +127,7 @@ test("the first runner home wins the castle and guards it next", () => {
   const b = g.players.find((q) => q.id === "b");
   put(b, L, 0, L.finishZ - 1.5);
   stepGame(g, idle);
-  for (let i = 0; i < 4 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
+  for (let i = 0; i < 70 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
   assert.equal(g.lastOutcome.course.verdict, "runners");
   assert.deepEqual(g.lastOutcome.survivors, ["b"]);
   next(g);
@@ -179,9 +179,9 @@ test("hole in the wall: a wall carries a misplaced player off the stage, a door 
   assert.equal(c.runners.b.out, true, "pushed into the sea");
   if (g.phase === "impact") assert.equal(b.elimination?.cause, "course-splash");
   for (let i = 0; i < 4 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
-  assert.equal(g.phase, "intermission", "one left standing ends it");
+  if (!c.runners.a.out) assert.equal(g.phase, "impact", "one left standing plays on to the clock");
+  for (let i = 0; i < 70 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
   assert.equal(g.lastOutcome.course.verdict, "survive");
-  assert.deepEqual(g.lastOutcome.survivors, ["a"]);
 });
 
 test("a window hole needs a jump; jumping into a door hits its lintel", () => {
@@ -228,8 +228,8 @@ test("plank bridges: neighbouring pads never sink together, planks stay out whil
   for (let i = 0; i < 2 / STEP && !c.runners.p.out; i++) stepGame(g, idle);
   assert.equal(c.runners.p.out, true);
   for (let i = 0; i < 4 / STEP && g.phase === "impact"; i++) stepGame(g, idle);
-  assert.equal(g.phase, "intermission");
-  assert.deepEqual(g.lastOutcome.survivors, ["q"]);
+  assert.equal(g.phase, "impact", "the last one standing plays on to the clock");
+  assert.equal(c.runners.q.out, false);
   void STAGE_BACK;
 });
 

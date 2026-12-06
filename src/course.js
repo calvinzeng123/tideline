@@ -756,7 +756,8 @@ export function courseContact(frame, p) {
     const b = frame.bodies.find((q) => q.key === hit.key);
     if (b?.stun) hit.stun = b.stun;
     if (b?.lethal) hit.lethal = b.lethal;
-    hit.damage = 0;
+    // Every hit hurts: three castle traps cost a life, five race obstacles send you back a checkpoint.
+    hit.damage = frame.id === CASTLE_ID ? 34 : 20;
     return hit;
   }
   for (const z of frame.zones) {

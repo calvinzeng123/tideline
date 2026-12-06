@@ -1570,13 +1570,12 @@ function courseDecided(game) {
   if (arenaKind(c.id) === "score") return false;
   if (arenaKind(c.id) === "tag") return recs.length > 1 && c.release != null && recs.every((r) => r.caughtAt != null);
   if (isArena(c.id)) {
-    const standing = recs.filter((r) => !r.out).length;
-    if (!standing || (recs.length > 1 && standing <= 1)) return true;
-    return c.id === WALL_ID && (c.wave || 0) >= c.plan.waves.length;
+    // The clock decides: a lone survivor plays on to the end, unless nobody is left at all.
+    return !recs.some((r) => !r.out);
   }
   if (c.id !== CASTLE_ID)
     return recs.every((r) => r.finishedAt != null) || (c.firstFinish != null && game.elapsed - c.firstFinish >= 15);
-  return recs.some((r) => r.finishedAt != null) || recs.every((r) => r.out);
+  return recs.every((r) => r.out || r.finishedAt != null);
 }
 // Ranking: finishers by time, then the furthest along.
 export function courseRanking(game) {
