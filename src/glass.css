@@ -40,7 +40,7 @@ html.glass-refract :is(.button, .icon-button, .glass-icon, #spectate-panel butto
   border-radius: 999px;
 }
 :is(.button, .icon-button, .glass-icon, #spectate-panel button, #watch-list button, .item-bar-head button,
-  .item-bar-grid button, #item-swap, .touch-choices button, .touch-format-head button, .touch-restore):not(:disabled):hover {
+  #item-swap, .touch-choices button, .touch-format-head button, .touch-restore):not(:disabled):hover {
   transform: scale(1.05);
   border-color: rgba(255, 255, 255, 0.7);
   box-shadow: var(--glass-edge), inset 0 0 22px rgba(255, 255, 255, 0.2), 0 12px 28px rgba(0, 0, 0, 0.32);
@@ -100,12 +100,12 @@ html.glass-refract :is(.button, .icon-button, .glass-icon, #spectate-panel butto
   -webkit-backdrop-filter: blur(12px) saturate(170%);
   backdrop-filter: blur(12px) saturate(170%);
 }
-#watch-list button { border-radius: 14px; }
+#watch-list button:not(#_) { border-radius: 12px; }
 #watch-list button[aria-pressed="true"], .item-bar-grid button.carried {
   border-color: rgba(255, 255, 255, 0.95);
   box-shadow: var(--glass-edge), 0 0 0 2px rgba(205, 255, 105, 0.55), var(--glass-shadow);
 }
-.item-bar-grid button { border-radius: 16px; }
+.item-bar-grid button:not(#_) { border-radius: 12px; }
 .item-bar-grid button.owned { border-color: rgba(255, 226, 138, 0.75); }
 #item-bar, #watch-list {
   border-radius: 20px;
@@ -183,3 +183,11 @@ button.radar {
   transition: transform 0.45s var(--glass-spring);
 }
 .points-chip:hover { transform: scale(1.05); }
+
+/* Quick bar tiles: rounded squares, a gentler swell than the pills. */
+.item-bar-grid button:not(#_):not(:disabled):hover {
+  transform: scale(1.04); border-color: rgba(255, 255, 255, 0.7);
+  box-shadow: var(--glass-edge), inset 0 0 18px rgba(255, 255, 255, 0.16), 0 8px 18px rgba(0, 0, 0, 0.3);
+}
+.item-bar-grid { gap: 6px; }
+#item-bar { border-radius: 16px; }
