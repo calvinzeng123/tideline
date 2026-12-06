@@ -68,8 +68,8 @@ export function cabinHandleAt(cabin,p) {
   }
   return best;
 }
-// A cycle-ride grip: this many seconds of strain on the rail, then the hand slips briefly.
-export const GRIP_SECONDS = 3, GRIP_REST_SECONDS = 1;
+// A grip lasts this many seconds on the rail, then the hand slips and needs a rest before the next.
+export const GRIP_SECONDS = 5, GRIP_REST_SECONDS = 3;
 export const cabinDoorOpen = (cabin,id) => Boolean(cabin?.open?.some(e=>e.id===id && cabin.t>=e.at));
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const phase = (seed,n) => ((Math.imul(seed^n,2654435761)>>>0)/4294967296)*2*Math.PI;

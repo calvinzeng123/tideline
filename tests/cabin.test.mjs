@@ -249,29 +249,25 @@ test("cycle rides warn later, pull harder and keep throwing luggage", async () =
   assert.ok(thrown.size >= 12, "luggage " + thrown.size);
 });
 
-test("in a cycle ride a grip tires fast in the stream and slowly in a calm lee", async () => {
+test("a grip lasts five seconds anywhere, then the hand needs three seconds before it grabs again", async () => {
+  const { GRIP_REST_SECONDS } = await import("../src/cabin.js");
+  assert.equal(GRIP_SECONDS, 5); assert.equal(GRIP_REST_SECONDS, 3);
   const g = await hardRide();
   const p = g.players[0];
-  const door = CABIN_DOORS[0];
-  const windy = CABIN_PANELS.find((q) => q.row === door.row && Math.sign(q.x) === door.side).id;
-  g.cabin.open.push({ id: door.id, at: g.cabin.t });
-  const hold = (id, limit) => {
-    park(p, id); keep(g);
-    assert.ok(toggleCabinHold(g, "a", true));
-    let held = 0;
-    for (let i = 0; i < limit / STEP && p.holdPanel != null; i++) {
-      Object.assign(p, { hp: 1e6, grace: 99 });
-      stepGame(g, new Map()); held += STEP;
-    }
-    return held;
-  };
-  const stream = hold(windy, 8);
-  assert.ok(stream < GRIP_SECONDS, "slipped after " + stream.toFixed(2));
-  assert.equal(toggleCabinHold(g, "a", true), false, "cannot regrab at once");
-  for (let i = 0; i < 1.3 / STEP; i++) stepGame(g, new Map());
   const calm = CABIN_PANELS.find((q) => q.row === 4 && q.x > 0).id;
-  const lee = hold(calm, 12);
-  assert.ok(lee > GRIP_SECONDS * 2 && lee > stream * 3, `lee ${lee.toFixed(2)} vs stream ${stream.toFixed(2)}`);
+  park(p, calm); keep(g);
+  assert.ok(toggleCabinHold(g, "a", true));
+  let held = 0;
+  for (let i = 0; i < 8 / STEP && p.holdPanel != null; i++) {
+    Object.assign(p, { hp: 1e6, grace: 99 });
+    stepGame(g, new Map()); held += STEP;
+  }
+  assert.ok(Math.abs(held - 5) < 0.1, "held " + held.toFixed(2));
+  assert.equal(toggleCabinHold(g, "a", true), false, "cannot regrab at once");
+  for (let i = 0; i < 2.8 / STEP; i++) { park(p, calm); keep(g); stepGame(g, new Map()); }
+  assert.equal(toggleCabinHold(g, "a", true), false, "still resting at 2.8 s");
+  for (let i = 0; i < 0.3 / STEP; i++) { park(p, calm); keep(g); stepGame(g, new Map()); }
+  assert.ok(toggleCabinHold(g, "a", true), "grabs again after 3 s");
 });
 
 test("letting go and grabbing again does not refresh a tired grip; time off the rail does", async () => {
@@ -290,7 +286,7 @@ test("letting go and grabbing again does not refresh a tired grip; time off the 
     stepGame(g, new Map()); held += STEP; since += STEP;
     slipped = p.gripRest > 0;
   }
-  assert.ok(slipped && held < GRIP_SECONDS, "regrabbing kept the hand fresh for " + held.toFixed(2) + " s");
+  assert.ok(slipped && held < GRIP_SECONDS + 0.1, "regrabbing kept the hand fresh for " + held.toFixed(2) + " s");
   // Off the rail the hand recovers.
   park(p, CABIN_PANELS.find((q) => q.row === 4 && q.x > 0).id); keep(g);
   p.gripTime = GRIP_SECONDS * 0.8;

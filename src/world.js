@@ -110,6 +110,28 @@ function createActors(scene, camera, map, canvas) {
   const avatars = new Map();
   const desired = new THREE.Vector3(), camFocus = new THREE.Vector3(), look = new THREE.Vector3();
   const {SPAWN,groundHeight} = map;
+  // The watch tower a knocked-out player is lifted onto: a steel lattice under the overview camera.
+  const tower = new THREE.Group();
+  {
+    const steel = new THREE.MeshStandardMaterial({ color: 0x5d6870, roughness: 0.55, metalness: 0.4 });
+    const paint = new THREE.MeshStandardMaterial({ color: 0xf07a2a, roughness: 0.6 });
+    const deck = new THREE.MeshStandardMaterial({ color: 0x3a4248, roughness: 0.8 });
+    const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); tower.add(m); return m; };
+    part(new THREE.BoxGeometry(3.4, 0.25, 3.4), deck, 0, -0.125, 0);
+    const leg = new THREE.BoxGeometry(0.28, 80, 0.28);
+    for (const x of [-1.5, 1.5]) for (const z of [-1.5, 1.5]) part(leg, steel, x, -40.2, z);
+    const rail = new THREE.BoxGeometry(3.4, 0.09, 0.09), post = new THREE.BoxGeometry(0.09, 1.05, 0.09);
+    // Rails on the back and sides only: the side facing the field stays open.
+    part(rail, paint, 0, 1.05, 1.65); part(rail, paint, 0, 0.55, 1.65);
+    for (const x of [-1.65, 1.65]) { const r = part(rail, paint, x, 1.05, 0); r.rotation.y = Math.PI / 2; const r2 = part(rail, paint, x, 0.55, 0); r2.rotation.y = Math.PI / 2; }
+    for (const x of [-1.65, 1.65]) for (const z of [-1.65, 1.65]) part(post, paint, x, 0.52, z);
+    for (let k = 1; k <= 12; k++) for (const [x, z, ry] of [[0, -1.5, 0], [0, 1.5, 0], [-1.5, 0, Math.PI / 2], [1.5, 0, Math.PI / 2]]) {
+      const brace = part(new THREE.BoxGeometry(4.2, 0.12, 0.12), steel, x, -k * 4, z);
+      brace.rotation.set(0, ry, k % 2 ? 0.78 : -0.78);
+    }
+  }
+  tower.visible = false;
+  scene.add(tower);
   const insideCabin = map.id === "cabin";
   const cameraProbe = new THREE.Vector3();
   const cabinCameraX=CABIN_WIDTH*.5-.48, cabinCameraZ=CABIN_LENGTH*.5-.43;
@@ -223,13 +245,19 @@ function createActors(scene, camera, map, canvas) {
       for (const p of standing) { cx += p.x; cy += p.y; cz += p.z; }
       cx /= standing.length; cy /= standing.length; cz /= standing.length;
       for (const p of standing) spread = Math.max(spread, Math.hypot(p.x - cx, p.z - cz));
-      const reach = Math.min(90, 15 + spread * 1.15), yaw = view.yaw || 0;
+      // From the watch tower: 45 degrees down onto everyone still standing.
+      const reach = Math.min(70, 14 + spread * 1.1), yaw = view.yaw || 0;
       camFocus.set(cx, cy + 1, cz);
-      desired.set(cx + Math.sin(yaw) * reach * 0.8, cy + reach * 0.7, cz + Math.cos(yaw) * reach * 0.8);
+      desired.set(cx + Math.sin(yaw) * reach * 0.72, cy + reach * 0.72, cz + Math.cos(yaw) * reach * 0.72);
       look.copy(camFocus);
-      camera.position.lerp(desired, 1 - Math.exp(-step * 4));
+      camera.position.lerp(desired, previousId === "overview" ? 1 - Math.exp(-step * 2.5) : 1);
+      // The deck stands just under the eye, which looks out over its open front edge.
+      tower.visible = true;
+      tower.position.set(camera.position.x + Math.sin(yaw) * 1.4, camera.position.y - 1.65, camera.position.z + Math.cos(yaw) * 1.4);
+      tower.rotation.y = yaw;
       previousId = "overview";
     } else if (self) {
+      tower.visible = false;
       const avatar = avatars.get(self.id),
         base = avatar.root.position,
         yaw = view.yaw || 0,

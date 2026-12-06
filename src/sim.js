@@ -714,13 +714,12 @@ function movePlayer(
   x /= length;
   z /= length;
   if (game.cabin && p.holdPanel!=null && (input?.jump || !Number.isFinite(cabinFloorAt(game.cabin,p.x,p.z)))) delete p.holdPanel;
-  // In a cycle ride a grip tires with the draught it fights: in a calm lee a hold lasts
-  // about twelve seconds, in the stream by an open door barely a second and a half. Then the hand slips briefly.
+  // Any hold lasts five seconds, then the hand slips and must rest three before it grabs again.
   // Off the rail the hand recovers at one second of grip per second.
-  if (game.cabin?.hard) {
+  if (game.cabin) {
     p.gripRest = Math.max(0, (p.gripRest || 0) - dt);
     if (p.holdPanel == null && p.gripTime > 0) p.gripTime = Math.max(0, p.gripTime - dt * GRIP_RECOVERY);
-    const strain = p.holdPanel != null ? gripStrain(game.cabin, p) : 0;
+    const strain = p.holdPanel != null ? gripStrain() : 0;
     if (p.holdPanel != null && (p.gripTime = (p.gripTime || 0) + dt * strain) >= GRIP_SECONDS) {
       delete p.holdPanel;
       p.gripTime = 0;
@@ -773,7 +772,7 @@ function movePlayer(
         if (hit.stun) p.stun = Math.max(p.stun || 0, hit.stun);
         if (hit.release && p.holdPanel != null) {
           delete p.holdPanel;
-          if (game.cabin?.hard) p.gripRest = Math.max(p.gripRest || 0, GRIP_REST_SECONDS);
+          p.gripRest = Math.max(p.gripRest || 0, GRIP_REST_SECONDS);
         }
         if (hit.lethal) p.fault = hit.lethal;
         p.lastHit = hit.key;
@@ -1135,8 +1134,8 @@ export const KNOCKDOWN_SECONDS = 2.2;
 const GRIP_RECOVERY = 1;
 export { GRIP_SECONDS, GRIP_REST_SECONDS };
 // How fast a held rail tires the hand (1 = one second of grip per second).
-export function gripStrain(cabin, p) {
-  return clamp(0.25 + cabinAirflow(cabin, p.x, p.y, p.z).strength / 8, 0.25, 2.2);
+export function gripStrain() {
+  return 1;
 }
 function addPressureStorm(game) {
   if (game.secondaryDisaster || game.flight || game.groundPlan || !DISASTERS.includes(game.disaster)) return;

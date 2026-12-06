@@ -690,11 +690,15 @@ function processState(next) {
   if (outKey && outKey !== autoFollowed && spectator(next)) {
     autoFollowed = outKey;
     following = true;
-    // An arena is small enough to watch whole: open on the live overview of it.
-    if (isArena(next.flight)) overview = true;
+    // Lifted onto the watch tower by the field, 45 degrees down onto the action. Inside a
+    // closed cabin there is nothing to see from outside, so there we ride along with someone.
+    overview = !isCabinRide(next.flight);
   }
-  // In the new modes a knocked-out player never sits on the far lookout: they keep watching live.
-  if (isCourse(next.flight) && own?.spectating && next.mapKind === "field" && !following && spectator(next)) following = true;
+  // A knocked-out player never sits on the far safe island during a round: they keep watching live.
+  if (own?.spectating && next.mapKind === "field" && !following && spectator(next)) {
+    following = true;
+    overview = !isCabinRide(next.flight);
+  }
   if (next.mapKind !== "field" || !own?.spectating || !spectator(next)) following = overview = false;
   const subject = cameraPlayer(next);
   const map = currentMap(next);
@@ -1065,7 +1069,7 @@ function renderWatchList(snapshot, current) {
     ? rows.map(([id, name, hp, status, y]) =>
         '<button data-action="watch" data-id="' + escapeText(id) + '" aria-pressed="' + (!overview && current?.id === id) + '"><b>' +
         escapeText(name) + '</b><span class="watch-hp"><i style="width:' + hp + '%"></i></span><small>' + status + " · " + y + " m</small></button>").join("") +
-      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>全景</b><small>看所有人</small></button>'
+      '<button data-action="watch-overview" aria-pressed="' + overview + '"><b>塔台</b><small>俯看全场</small></button>'
     : "<small>场上已经没有人了</small>";
 }
 function spectator(state, direction = 0) {
@@ -1248,8 +1252,8 @@ function updateHUD() {
   $("#spectate-panel").hidden = !waiting;
   document.body.classList.toggle("observing", watching);
   if (waiting) {
-    $("#observer-label").textContent = watching ? "跟随观战" : "安全岛";
-    $("#spectate-call").textContent = watching ? me.name : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
+    $("#observer-label").textContent = watching ? (overview ? "塔台观战" : "跟随观战") : "安全岛";
+    $("#spectate-call").textContent = watching ? (overview ? "看全场 · 拖动换角度" : me.name) : (own.elimination ? causeText(own.elimination.cause) + " · " + own.elimination.elapsed.toFixed(1) + " 秒出局" : "等待下次登岛");
     $('[data-action="retry-practice"]').hidden = Boolean(session.code) || !own.elimination || Boolean(state.cycle);
     for (const action of ["spectate-prev","spectate-next"]) {
       document.querySelector('[data-action="' + action + '"]').hidden = !watching;
@@ -1257,7 +1261,7 @@ function updateHUD() {
     $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
     $('[data-action="spectate-toggle"]').textContent = watching ? "回安全岛" : isCabinRide(state.flight) ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
     $('[data-action="spectate-toggle"]').disabled = !state.players.some((p) => !p.spectating && p.alive);
-    $('[data-action="spectate-toggle"]').hidden = isCourse(state.flight);
+    $('[data-action="spectate-toggle"]').hidden = true;
     renderWatchList(state, watching ? me : null);
   }
   const map = currentMap(),
@@ -1348,12 +1352,12 @@ function updateHUD() {
     const draught=cabinAirflow(cabin,me.x,me.y,me.z).strength;
     const held=me.holdPanel!=null;
     objectiveIcon="cabin";
-    // Cycle rides: a grip tires faster the stronger the draught it fights.
-    const gripLeft = local.cabin?.hard && held ? Math.max(0, GRIP_SECONDS - (me.gripTime || 0)) : null;
+    // Every ride: a grip lasts five seconds, then a three-second rest.
+    const gripLeft = held ? Math.max(0, GRIP_SECONDS - (me.gripTime || 0)) : null;
     const wind=draught<2 ? "无风" : draught<6 ? "微风" : draught<14 ? "强风" : "狂风";
     // The subway shares the mechanic; only the words change.
     const sub=cabin.kind==="subway", door=sub ? "车门" : "舱门", part=sub ? "车厢段" : "舱段", wall=sub ? "隔断" : "隔板";
-    detail=door + " " + opened + "/" + CABIN_DOORS.length + " 已开　脚下" + wind + (held ? (gripLeft != null ? "　握力 " + Math.round(gripLeft/GRIP_SECONDS*100) + "%" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : local.cabin?.hard && me.gripTime > 0.05 ? "　握力恢复中 " + Math.round((1 - me.gripTime/GRIP_SECONDS)*100) + "%" : "　双手自由"));
+    detail=door + " " + opened + "/" + CABIN_DOORS.length + " 已开　脚下" + wind + (held ? (gripLeft != null ? "　握力 " + Math.round(gripLeft/GRIP_SECONDS*100) + "%" : "　已抓稳") : (me.gripRest > 0 ? "　手滑了，" + me.gripRest.toFixed(1) + " s 后再抓" : me.gripTime > 0.05 ? "　握力恢复中 " + Math.round((1 - me.gripTime/GRIP_SECONDS)*100) + "%" : "　双手自由"));
     if (phase==="impact" && local.remaining<=RUSH_SECONDS && local.remaining>0) {
       objective="最后冲刺！头顶的行李柜整个砸下来，会把人撞向"+door+"——紧贴"+wall+"，看准再躲";
       distance=local.remaining.toFixed(1)+" s";
