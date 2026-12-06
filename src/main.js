@@ -4,8 +4,8 @@ import { createSelfPredictor } from "./predict.js";
 const predictor = createSelfPredictor();
 let predictionFault = false;
 import { pointsForRound, loadWallet, saveWallet, creditRound } from "./wallet.js";
-import { itemById } from "./items.js";
-import { shopHtml, shopAction, currentLoadout } from "./shop.js";
+import { itemById, ITEMS, ITEM_COOLDOWN } from "./items.js";
+import { shopHtml, shopAction, currentLoadout, quickItem, quickBarHtml, loadoutOf } from "./shop.js";
 import { spendItem } from "./wallet.js";
 import { CABIN_ID, SUBWAY_ID, isCabinRide, CABIN_DOORS, GRIP_SECONDS, cabinSection, cabinAirflow, cabinHandleAt, cabinPose, RUSH_SECONDS } from "./cabin.js";
 import {deckSound,cabinSound} from "./audio.js";
@@ -86,6 +86,15 @@ let toastTimer = 0,
 let touchLayout = loadTouchLayout(read("touch-layout-v1", "{}"));
 let releaseTouchEditor, touchReturn;
 applyTouchLayout(touchLayout);
+$("#use-item").addEventListener("click", (e) => {
+  if (e.currentTarget.classList.contains("empty")) toggleItemBar(true);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.repeat || modal.open || !session || document.querySelector("#game").hidden) return;
+  if (e.target.closest?.("input, textarea, select")) return;
+  if (e.code === "KeyB") toggleItemBar();
+  else if (e.code === "Escape" && itemBarOpen) toggleItemBar(false);
+});
 const drawMap = radar($("#map"));
 const input = controls(
   canvas,
@@ -670,6 +679,7 @@ function result() {
   );
 }
 function leave() {
+  toggleItemBar(false);
   connection++;
   const active = session;
   session = null;
@@ -904,6 +914,8 @@ async function connect(mode, code = "", practice = null, practiceForm = "variant
       return;
     }
     session = active;
+    itemUsesSeen = null;
+    toggleItemBar(false);
     state = active.state;
     if (mode==="create" && practice) active.setOpeningField(practice);
     input.view.selfId = active.id;
@@ -1255,19 +1267,27 @@ function updateSignal(local, me) {
 function updateHUD() {
   const own = state?.players.find((p) => p.id === session?.id);
   if (!own) return;
-  // The carried item: shown while it can still be used this round.
-  const usable = own.item && !own.itemUsed && own.alive && own.space === "field" && (state.phase === "impact" || state.phase === "warning");
-  const itemDef = own.item ? itemById[own.item] : null;
+  // The item key: always there in a round (an empty one opens the quick bar), lit while the
+  // carried item can fire, dimmed through its cooldown or outside the impact.
+  const inRound = !document.body.classList.contains("warden");
+  const stock = own.item ? own.itemStock || 0 : 0;
+  const itemDef = stock ? itemById[own.item] : null;
+  const live = own.alive && own.space === "field" && (state.phase === "impact" || state.phase === "warning");
+  const usable = Boolean(itemDef) && live && !(own.itemCd > 0);
   // On the last stand Q (or the button) shoves instead.
   const shove = shoves(state.course?.id) && state.course.runners?.[own.id] && !state.course.runners[own.id].out &&
     own.space === "field" && state.phase === "impact";
-  $("#use-item").hidden = !usable && !shove;
-  $("#use-item .use-icon").textContent = shove ? "✋" : itemDef?.icon || "";
-  $("#use-item .use-name").textContent = shove ? "推人" : itemDef?.name || "";
-  // How many of the carried item are left at home after this one.
-  const stock = !shove && own.item ? loadWallet().items[own.item] || 0 : 0;
-  $("#use-item .use-count").textContent = stock > 1 ? "×" + stock : "";
-  $("#use-item").setAttribute("aria-label", shove ? "推人" : "使用道具：" + (itemDef?.name || ""));
+  const key = $("#use-item");
+  key.hidden = !inRound;
+  $("#item-swap").hidden = !inRound || shove;
+  key.classList.toggle("empty", !itemDef && !shove);
+  key.classList.toggle("idle", !shove && Boolean(itemDef) && !usable);
+  key.dataset.cooldown = !shove && itemDef && own.itemCd > 0 ? Math.ceil(own.itemCd) : "";
+  key.style.setProperty("--cd", !shove && own.itemCd > 0 ? own.itemCd / ITEM_COOLDOWN : 0);
+  $("#use-item .use-icon").textContent = shove ? "✋" : itemDef?.icon || "＋";
+  $("#use-item .use-name").textContent = shove ? "推人" : itemDef?.name || "道具";
+  $("#use-item .use-count").textContent = !shove && stock ? "×" + stock : "";
+  key.setAttribute("aria-label", shove ? "推人" : itemDef ? "使用道具：" + itemDef.name + "，剩 " + stock + " 个" : "选道具");
   $("#item-hint").hidden = !usable && !shove;
   $("#item-hint > span").textContent = shove ? "推人" : itemDef ? "使用" + itemDef.name : "";
   const waiting = own.spectating && state.mapKind === "field";
@@ -2056,17 +2076,44 @@ function updatePointsBadge() {
   const badge = $("#points-badge");
   if (badge) badge.textContent = loadWallet().points + " 积分";
 }
-// When the room reports this round's item used, take one out of the inventory.
+// Each use the room reports takes one out of the inventory; when the carried kind runs out,
+// carry another owned item (same kind of item first) so the key never goes dead.
+let itemUsesSeen = null;
 function settleItemUse(next, own) {
-  if (!own?.itemUsed || !own.item) return;
-  const key = "item-used:" + [session.id, next.safeSeed ?? next.seed, next.round].join("/");
-  if (read(key, "") === "1") return;
-  save(key, "1");
+  if (!own) return;
+  const uses = own.itemUses || 0;
+  if (itemUsesSeen == null || uses < itemUsesSeen) { itemUsesSeen = uses; return; }
+  if (uses === itemUsesSeen) return;
+  const spent = uses - itemUsesSeen;
+  itemUsesSeen = uses;
   const wallet = loadWallet();
-  if (spendItem(wallet, own.item)) {
-    saveWallet(wallet);
-    if (!wallet.item) session?.setLoadout?.({ item: null });
+  const id = own.item || wallet.item;
+  for (let i = 0; i < spent; i++) spendItem(wallet, id);
+  if (!wallet.item) {
+    const cat = itemById[id]?.cat;
+    const next = ITEMS.find((i) => i.cat === cat && wallet.items[i.id] > 0) || ITEMS.find((i) => wallet.items[i.id] > 0);
+    if (next) {
+      wallet.item = next.id;
+      notice((itemById[id]?.name || "道具") + "用完了，换上" + next.name);
+    }
   }
+  saveWallet(wallet);
+  if (wallet.item !== own.item) session?.setLoadout?.(loadoutOf(wallet));
+  if (itemBarOpen) renderItemBar();
+  if (currentDialog === "shop") openShop(shopTab);
+  updatePointsBadge();
+}
+// The quick bar: swap or buy an item without leaving the round.
+let itemBarOpen = false;
+function renderItemBar() {
+  const bar = $("#item-bar");
+  bar.hidden = !itemBarOpen;
+  $("#item-swap").setAttribute("aria-expanded", String(itemBarOpen));
+  if (itemBarOpen) bar.innerHTML = quickBarHtml();
+}
+function toggleItemBar(open = !itemBarOpen) {
+  itemBarOpen = open && Boolean(session) && !document.querySelector("#game").hidden;
+  renderItemBar();
 }
 function gameMenu() {
   if (!session || !world || document.querySelector("#game").hidden) return;
@@ -2168,7 +2215,14 @@ document.addEventListener("click", (e) => {
       }
       break;
     }
-    case "shop": openShop(); break;
+    case "shop": toggleItemBar(false); openShop(e.target.closest("[data-id]")?.dataset.id || shopTab); break;
+    case "item-bar": toggleItemBar(); break;
+    case "quick-item": {
+      const r = quickItem(e.target.closest("[data-id]").dataset.id);
+      if (r.message) notice(r.message);
+      if (r.ok) { session?.setLoadout?.(r.loadout); toggleItemBar(false); updatePointsBadge(); updateHUD(); }
+      break;
+    }
     case "shop-tab": openShop(e.target.closest("[data-id]").dataset.id); break;
     case "shop-buy-skin":
     case "shop-wear":

@@ -12,14 +12,14 @@ const presets = {
     jump: [0.965, 0.94],
     door: [0.735, 0.85],
     map: [0.965, 0.72],
-    item: [0.6, 0.6],
+    item: [0.5, 0.985],
   },
   landscape: {
     stick: [0.025, 0.945],
     jump: [0.98, 0.91],
-    door: [0.82, 0.82],
+    door: [0.8, 0.62],
     map: [0.978, 0.49],
-    item: [0.79, 0.48],
+    item: [0.82, 0.97],
   },
 };
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));

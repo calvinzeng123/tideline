@@ -183,7 +183,10 @@ function spawnPlayer(map, id, name, slot) {
     intent: 0,
     skin: "rescuer",
     item: null,
-    itemUsed: false,
+    itemStock: 0,
+    itemUses: 0,
+    itemCd: 0,
+    itemUsed: true,
     effects: {},
     shield: false,
     stun: 0,
@@ -352,7 +355,14 @@ export function setLoadout(game, id, loadout = {}) {
   const p = game.players.find((q) => q.id === id);
   if (!p || typeof loadout !== "object") return false;
   if ("skin" in loadout) p.skin = validSkin(loadout.skin);
+  // The client keeps the inventory; it says how many of the carried item it holds (older
+  // clients send no count and carry one).
   if ("item" in loadout) p.item = validItem(loadout.item);
+  if ("item" in loadout || "stock" in loadout) {
+    const n = Math.floor(Number(loadout.stock ?? 1));
+    p.itemStock = p.item ? Math.max(0, Math.min(99, Number.isFinite(n) ? n : 1)) : 0;
+    p.itemUsed = !(p.itemStock > 0);
+  }
   return true;
 }
 
@@ -371,8 +381,8 @@ function respawn(p, map) {
   delete p.gripTime;
   delete p.gripRest;
   delete p.holdPanel; delete p.driftX; delete p.driftZ; delete p.lastHit; delete p.hitAt; delete p.hitUntil;
-  const { wins, rescues, skin, item, itemUsed } = p;
-  Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues, skin, item, itemUsed });
+  const { wins, rescues, skin, item, itemUsed, itemStock, itemUses, itemCd } = p;
+  Object.assign(p, spawnPlayer(map, p.id, p.name, p.slot), { wins, rescues, skin, item, itemUsed, itemStock, itemUses, itemCd });
 }
 
 function respawnTeam(game) {

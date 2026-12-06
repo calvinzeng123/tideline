@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { newGame, addPlayer, startRound, stepGame, stackCycleDeck, setLoadout, STEP } from "../src/sim.js";
-import { ITEMS } from "../src/items.js";
+import { ITEMS, ITEM_COOLDOWN } from "../src/items.js";
 
 function arena(item = null, others = 1) {
   const g = newGame("", 77, "classic");
@@ -30,15 +30,25 @@ test("loadouts are validated and survive respawns", () => {
   assert.equal(ITEMS.length, 16);
 });
 
-test("an item fires once per round from the use input", () => {
+test("an item fires once per press, then waits out a cooldown, while any are left", () => {
   const { g, a } = arena("dash");
+  setLoadout(g, "a", { item: "dash", stock: 2 });
   step(g, new Map([["a", { x: 1, z: 0, use: true }]]));
-  assert.equal(a.itemUsed, true);
+  assert.equal(a.itemStock, 1);
   assert.ok(a.effects.dash > 5);
   step(g, new Map([["a", { x: 1, z: 0, use: true }]]));
-  assert.equal(g.itemEvents.filter((e) => e.kind === "dash").length, 1);
+  assert.equal(g.itemEvents.filter((e) => e.kind === "dash").length, 1, "cooldown holds the second");
   step(g, new Map([["a", { x: 1, z: 0 }]]), 60);
   assert.ok(a.intent > 6.5, "dash raises running speed: " + a.intent);
+  step(g, new Map([["a", { x: 1, z: 0 }]]), Math.ceil(ITEM_COOLDOWN / STEP));
+  step(g, new Map([["a", { x: 1, z: 0, use: true }]]));
+  assert.equal(g.itemEvents.filter((e) => e.kind === "dash").length, 2);
+  assert.equal(a.itemStock, 0);
+  assert.equal(a.itemUses, 2);
+  assert.equal(a.itemUsed, true);
+  step(g, new Map([["a", { x: 1, z: 0 }]]), Math.ceil(ITEM_COOLDOWN / STEP));
+  step(g, new Map([["a", { x: 1, z: 0, use: true }]]));
+  assert.equal(g.itemEvents.filter((e) => e.kind === "dash").length, 2, "none left");
 });
 
 test("a shield turns one lethal blow into a close call", () => {

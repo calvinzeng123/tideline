@@ -1,5 +1,5 @@
-// Items bought in the shop. A player carries one into each round and triggers it once
-// with the item key. Durations are seconds; the room applies every effect.
+// Items bought in the shop. A player carries one kind at a time and fires one per press of
+// the item key while any are left, with a short cooldown between uses. Durations are seconds; the room applies every effect.
 export const ITEMS = Object.freeze([
   { id: "shield", name: "护盾", cat: "保命", price: 40, icon: "◎", blurb: "挡下一次致命伤害，本回合有效" },
   { id: "lifebuoy", name: "救生圈", cat: "保命", price: 30, duration: 25, icon: "○", blurb: "25 秒内在水里不掉体力，浮得更高" },
@@ -19,6 +19,7 @@ export const ITEMS = Object.freeze([
   { id: "horn", name: "喇叭", cat: "好玩", price: 5, icon: "♪", blurb: "按一下，全场都听得到" },
 ]);
 export const itemById = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
+export const ITEM_COOLDOWN = 4;
 export const validItem = (id) => (id && Object.hasOwn(itemById, id) ? id : null);
 
 const effect = (p, id) => (p.effects?.[id] || 0) > 0;
@@ -49,9 +50,12 @@ const round = (v) => Math.round(v * 100) / 100;
 
 export function useItem(game, p) {
   const id = validItem(p.item);
-  if (!id || p.itemUsed || !p.alive || p.spectating || p.space === "safe") return false;
+  if (!id || !(p.itemStock > 0) || p.itemCd > 0 || !p.alive || p.spectating || p.space === "safe") return false;
   if (game.phase !== "impact" && game.phase !== "warning") return false;
-  p.itemUsed = true;
+  p.itemStock--;
+  p.itemUses = (p.itemUses || 0) + 1;
+  p.itemCd = ITEM_COOLDOWN;
+  p.itemUsed = p.itemStock <= 0;
   const def = itemById[id];
   p.effects ??= {};
   if (def.duration) p.effects[id] = def.duration;
@@ -86,6 +90,7 @@ export function useItem(game, p) {
 
 // Timers and traps, once per simulation step.
 export function stepItems(game, dt) {
+  for (const p of game.players) if (p.itemCd > 0) p.itemCd = Math.max(0, p.itemCd - dt);
   for (const p of game.players)
     if (p.effects)
       for (const k of Object.keys(p.effects)) {
@@ -117,7 +122,8 @@ export function resetItems(game) {
   game.traps = [];
   game.itemEvents = [];
   for (const p of game.players) {
-    p.itemUsed = false;
+    p.itemCd = 0;
+    p.itemUsed = !(p.itemStock > 0);
     p.effects = {};
     p.shield = false;
     p.stun = 0;
