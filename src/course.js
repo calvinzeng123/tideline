@@ -28,57 +28,57 @@ export const COURSE_INFO = Object.freeze({
     id: RACE_ID, title: "竞速闯关", english: "OBSTACLE RACE", icon: "flag", art: "course-race",
     action: "冲过机关赛道，第一个到终点",
     line: "海上长赛道：跳石、扫杆、摆锤桥、活塞走廊、滚球坡、滑墙和冲压阵，掉进水里从检查点重来。",
-    tip: "跳石和缺口要助跑起跳；摆锤桥看准锤头摆开再冲；活塞亮橙光就要伸出，快速横穿。掉水不出局，从最近的检查点继续。第一名冲线后，其余人还有 25 秒。",
-    warning: 5, impact: 180,
+    tip: "跳石和缺口要助跑起跳；摆锤桥看准锤头摆开再冲；活塞亮橙光就要伸出，快速横穿。掉水不出局，从最近的检查点继续。第一名冲线后，其余人还有 15 秒。",
+    warning: 5, impact: 60,
   }),
   [CASTLE_ID]: Object.freeze({
     id: CASTLE_ID, title: "机关古堡", english: "TRAP CASTLE", icon: "castle", art: "course-castle",
     action: "一人操控机关，其余人闯过古堡",
     line: "一名操控者在塔楼上布置滚石、弹簧拳、翻板、地刺等机关并亲手触发，其余挑战者各有 3 条命，闯到王座即赢。",
     tip: "操控者：开局 35 秒先布置，点地面放机关，点已放好的机关触发，能量会慢慢回满。挑战者：机关触发前会闪光预警，看准时机冲过去；第一个到终点的人下一回合当操控者。",
-    warning: 35, impact: 150,
+    warning: 35, impact: 60,
   }),
   [WALL_ID]: Object.freeze({
     id: WALL_ID, title: "人形穿墙", english: "HOLE IN THE WALL", icon: "wall", art: "course-wall",
     action: "站进墙洞，别被墙推下水",
     line: "一面面挖了洞的墙从海上推过舞台：站进门洞、跳过窗洞，没对上就被推进海里。墙越来越快，洞越来越窄。",
     tip: "看地面的提示框：绿色是门洞，站进去别动；橙色是窗洞，墙到面前时起跳。在门洞里跳起来会撞到门楣。被推下台就出局，坚持到最后一面墙或成为最后一人即获胜。",
-    warning: 5, impact: 120,
+    warning: 5, impact: 60,
   }),
   [PLANK_ID]: Object.freeze({
     id: PLANK_ID, title: "伸缩独木桥", english: "PLANK BRIDGES", icon: "plank", art: "course-plank",
     action: "过独木桥换平台，别被收回的桥带下水",
     line: "九座石台立在海上，中间连着窄窄的独木桥。木桥会缩回石台再伸出来，石台也会轮流沉下水，最后只剩两座台和一座桥。",
     tip: "石台闪红两秒半后下沉，赶紧过桥去别的台；木桥闪黄就要缩回，桥上的人往桥根（缩进去的那头）跑。掉进海里就出局，最后留下的人获胜。",
-    warning: 5, impact: 110,
+    warning: 5, impact: 60,
   }),
   [COLOR_ID]: Object.freeze({
     id: COLOR_ID, title: "颜色站位", english: "COLOR RUSH", icon: "grid", art: "course-color",
     action: "看清颜色，站对地块",
     line: "霓虹舞台铺满彩色地块，大屏喊出一种颜色，倒数结束后其它颜色的地块全部落下。一轮比一轮快，安全的地块越来越少。",
     tip: "看大屏和屏幕上方的提示，倒数结束前站到那种颜色的地块上，别站在两块之间。掉下去就出局，坚持到最后的人获胜。",
-    warning: 5, impact: 120,
+    warning: 5, impact: 60,
   }),
   [HEX_ID]: Object.freeze({
     id: HEX_ID, title: "碎冰层层", english: "ICE LAYERS", icon: "hex", art: "course-hex",
     action: "冰块一踩就碎，别停下",
     line: "三层六边形浮冰叠在海上，每块冰被踩过不到一秒就碎裂落下。掉到下一层还能接着跑，掉进海里就出局。",
     tip: "一直移动，往没人踩过的冰上走；要碎的冰会先发白抖动。可以故意跳到下一层甩开别人。最后一个还站在冰上的人获胜。",
-    warning: 5, impact: 120,
+    warning: 5, impact: 60,
   }),
   [HILL_ID]: Object.freeze({
     id: HILL_ID, title: "抢占山头", english: "KING OF THE HILL", icon: "crown", art: "course-hill",
     action: "站进光圈得分，把别人推出去",
-    line: "古庙山顶上有一个发光的圈，一个人独占时每秒得一分；几个人挤在圈里就平分这一分。光圈每 15 秒换个位置。",
+    line: "古庙山顶上有一个发光的圈，一个人独占时每秒得一分；几个人挤在圈里就平分这一分。光圈每 12 秒换个位置。",
     tip: "Q（手机上点「推」）把人推出光圈。光圈要移动前，新位置会先亮起虚线圈。掉下山会在山顶重生。时间到时分数最高的人获胜。",
-    warning: 5, impact: 90,
+    warning: 5, impact: 60,
   }),
   [TAG_ID]: Object.freeze({
     id: TAG_ID, title: "鲨鱼来了", english: "SHARK TAG", icon: "fin", art: "course-tag",
     action: "躲开鲨鱼，被碰到就变成鲨鱼",
     line: "集装箱码头里藏着一条鲨鱼：被它碰到的人也会变成鲨鱼。坚持到时间结束还没被抓的人获胜。",
     tip: "鲨鱼脚下有红圈、跑得比你快一点，开局 3 秒后才出发。绕着集装箱跑，跳上木箱和箱顶甩开它。掉进海里会在码头重生。",
-    warning: 5, impact: 90,
+    warning: 5, impact: 60,
   }),
 });
 
@@ -295,7 +295,7 @@ export function hexCell(L, x, z) {
 }
 // ---- King of the hill: a temple summit with a moving circle ----
 export const HILL_SPOTS = Object.freeze([[0, 0], [-7.5, -7.5], [7.5, -7.5], [-7.5, 7.5], [7.5, 7.5], [0, -9.5], [-9.5, 0], [9.5, 0]]);
-export const ZONE_R = 2.8, ZONE_EVERY = 15, ZONE_NOTICE = 3.5;
+export const ZONE_R = 2.8, ZONE_EVERY = 12, ZONE_NOTICE = 3.5;
 function hillLayout() {
   const T = 4, P = T + 4.6;
   const pillar = (x, z) => rect("pillar", x, z, 1.3, 1.3, P);
@@ -565,16 +565,16 @@ function lcg(seed) {
   let x = (seed >>> 0) || 1;
   return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
-export const WAVES = 14;
+export const WAVES = 10;
 export function planArena(id, seed, start) {
   const rand = lcg(seed);
   if (id === WALL_ID) {
     const waves = [];
     let at = start + 2;
     for (let n = 0; n < WAVES; n++) {
-      const speed = Math.min(7.4, 3.5 + 0.32 * n);
-      const width = Math.max(1.35, 2 - 0.05 * n);
-      const count = n < 4 ? 2 : rand() < 0.5 ? 2 : 1;
+      const speed = Math.min(8, 4 + 0.45 * n);
+      const width = Math.max(1.35, 2 - 0.07 * n);
+      const count = n < 3 ? 2 : rand() < 0.5 ? 2 : 1;
       const holes = [];
       for (let tries = 0; holes.length < count && tries < 40; tries++) {
         const x = Math.round((-5.2 + rand() * 10.4) * 10) / 10;
@@ -583,7 +583,7 @@ export function planArena(id, seed, start) {
       }
       holes.sort((a, b) => a.x - b.x);
       waves.push({ n: n + 1, at: Math.round(at * 100) / 100, speed, holes });
-      at += 30 / speed;
+      at += 26 / speed;
     }
     return { waves };
   }
@@ -594,11 +594,11 @@ export function planArena(id, seed, start) {
     const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
     const corners = shuffle([0, 2, 6, 8]), edges = shuffle([1, 3, 5, 7]), keep = edges.pop();
     const gone = {};
-    corners.forEach((q, k) => { gone[q] = start + 30 + 8 * k; });
-    edges.forEach((q, k) => { gone[q] = start + 62 + 8 * k; });
+    corners.forEach((q, k) => { gone[q] = start + 13 + 4 * k; });
+    edges.forEach((q, k) => { gone[q] = start + 31 + 4.5 * k; });
     // The finale: the last edge goes, and the centre pad shrinks until someone falls.
-    gone[keep] = end - 16;
-    const shrink = { from: end - 14, to: end - 2, min: 0.3 };
+    gone[keep] = end - 12;
+    const shrink = { from: end - 10, to: end - 1, min: 0.3 };
     const r2 = (v) => Math.round(v * 100) / 100;
     const sinks = Object.entries(gone).map(([q, at]) => ({ pad: Number(q), at: r2(at), back: Infinity }));
     // A pad and its neighbours never warn or sink together, so there is always a pad to cross to.
@@ -606,11 +606,11 @@ export function planArena(id, seed, start) {
     const window = (e) => e.back === Infinity ? [e.at - PAD_WARN - 0.5, e.at + 1.5] : [e.at - PAD_WARN, e.back + RISE];
     const busy = (q, a, b) => sinks.some((e) => { const [x, y] = window(e); return near(q, e.pad) && a < y + 0.3 && b > x - 0.3; });
     let last = -1;
-    for (let at = start + 7; at < end - 3;) {
+    for (let at = start + 5; at < end - 3;) {
       const live = L.pads.map((q) => q.i).filter((q) => (gone[q] ?? Infinity) > at + 6);
       if (live.length < 2) { at += 1; continue; }
-      const dur = Math.max(3.2, 5 - 0.02 * (at - start));
-      const count = live.length >= 6 && at > start + 18 ? 2 : 1;
+      const dur = Math.max(3, 4.6 - 0.04 * (at - start));
+      const count = live.length >= 6 && at > start + 8 ? 2 : 1;
       let made = 0;
       for (const q of shuffle(live.filter((q) => q !== last))) {
         if (made >= count || busy(q, at - PAD_WARN, at + dur + RISE)) continue;
@@ -618,7 +618,7 @@ export function planArena(id, seed, start) {
         last = q;
         made++;
       }
-      at += made ? Math.max(dur + RISE + PAD_WARN + 0.4, 8 - 0.04 * (at - start)) : 1;
+      at += made ? dur + RISE + PAD_WARN + 0.4 : 1;
     }
     sinks.sort((a, b) => a.at - b.at);
     // A plank is anchored in the pad that lasts longer, and goes with the other one.
@@ -628,11 +628,11 @@ export function planArena(id, seed, start) {
     const clash = (k, a, b) => sinks.some((e) => (e.pad === k.a || e.pad === k.b) && e.back !== Infinity && a < e.back + RISE && b > e.at - PAD_WARN - 0.5);
     const slides = L.planks.map((k) => {
       const out = [], stop = Math.min(life(k.a), life(k.b));
-      for (let at = start + 3 + rand() * 9; at < Math.min(stop, end) - 2;) {
+      for (let at = start + 2 + rand() * 5; at < Math.min(stop, end) - 2;) {
         const back = at + RETRACT + 2.2 + rand() * 2.6;
         if (back + RETRACT > stop - 1 || clash(k, at - PLANK_WARN, back + RETRACT)) { at += 1.5; continue; }
         out.push({ at: r2(at), back: r2(back) });
-        at = back + RETRACT + Math.max(2.5, 9 - 0.07 * (at - start)) + rand() * 5;
+        at = back + RETRACT + Math.max(2.5, 6 - 0.08 * (at - start)) + rand() * 3;
       }
       if (Number.isFinite(stop)) out.push({ at: r2(stop + 0.3), back: Infinity });
       return out;
@@ -643,10 +643,10 @@ export function planArena(id, seed, start) {
     const rounds = [];
     let at = start + 1.5;
     for (let k = 0; k < 20; k++) {
-      const show = Math.max(1.9, 4.6 - 0.17 * k), drop = 2.4, rest = 1.3;
-      const used = Math.min(COLORS.length, 3 + Math.floor(k / 3)), safe = Math.floor(rand() * used);
+      const show = Math.max(1.6, 3.8 - 0.24 * k), drop = 2.2, rest = 1;
+      const used = Math.min(COLORS.length, 3 + Math.floor(k / 2)), safe = Math.floor(rand() * used);
       const cells = Array.from({ length: GRID * GRID }, () => Math.floor(rand() * used));
-      const want = Math.max(3, Math.round(12 - k * 0.5));
+      const want = Math.max(3, Math.round(12 - k * 0.9));
       const order = cells.map((_, i) => i).sort(() => rand() - 0.5);
       let count = cells.filter((c) => c === safe).length;
       for (const i of order) {
@@ -660,7 +660,7 @@ export function planArena(id, seed, start) {
   }
   if (id === HILL_ID) {
     const zones = [{ at: start, spot: 0 }];
-    for (let at = start + ZONE_EVERY; at < start + 200; at += ZONE_EVERY) {
+    for (let at = start + ZONE_EVERY; at < start + 120; at += ZONE_EVERY) {
       let spot = Math.floor(rand() * HILL_SPOTS.length);
       if (spot === zones.at(-1).spot) spot = (spot + 1 + Math.floor(rand() * (HILL_SPOTS.length - 1))) % HILL_SPOTS.length;
       zones.push({ at, spot });

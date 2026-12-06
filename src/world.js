@@ -223,9 +223,9 @@ function createActors(scene, camera, map, canvas) {
       for (const p of standing) { cx += p.x; cy += p.y; cz += p.z; }
       cx /= standing.length; cy /= standing.length; cz /= standing.length;
       for (const p of standing) spread = Math.max(spread, Math.hypot(p.x - cx, p.z - cz));
-      const reach = Math.min(90, 26 + spread * 1.25), yaw = view.yaw || 0;
+      const reach = Math.min(90, 15 + spread * 1.15), yaw = view.yaw || 0;
       camFocus.set(cx, cy + 1, cz);
-      desired.set(cx + Math.sin(yaw) * reach * 0.75, cy + reach * 0.85, cz + Math.cos(yaw) * reach * 0.75);
+      desired.set(cx + Math.sin(yaw) * reach * 0.8, cy + reach * 0.7, cz + Math.cos(yaw) * reach * 0.8);
       look.copy(camFocus);
       camera.position.lerp(desired, 1 - Math.exp(-step * 4));
       previousId = "overview";

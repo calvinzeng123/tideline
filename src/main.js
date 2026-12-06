@@ -690,7 +690,11 @@ function processState(next) {
   if (outKey && outKey !== autoFollowed && spectator(next)) {
     autoFollowed = outKey;
     following = true;
+    // An arena is small enough to watch whole: open on the live overview of it.
+    if (isArena(next.flight)) overview = true;
   }
+  // In the new modes a knocked-out player never sits on the far lookout: they keep watching live.
+  if (isCourse(next.flight) && own?.spectating && next.mapKind === "field" && !following && spectator(next)) following = true;
   if (next.mapKind !== "field" || !own?.spectating || !spectator(next)) following = overview = false;
   const subject = cameraPlayer(next);
   const map = currentMap(next);
@@ -1253,6 +1257,7 @@ function updateHUD() {
     $('[data-action="look-offshore"]').hidden = watching || Boolean(state.flight);
     $('[data-action="spectate-toggle"]').textContent = watching ? "回安全岛" : isCabinRide(state.flight) ? "跟随舱内队员" : state.flight ? "跟随甲板队员" : "跟随队员";
     $('[data-action="spectate-toggle"]').disabled = !state.players.some((p) => !p.spectating && p.alive);
+    $('[data-action="spectate-toggle"]').hidden = isCourse(state.flight);
     renderWatchList(state, watching ? me : null);
   }
   const map = currentMap(),

@@ -1575,7 +1575,7 @@ function courseDecided(game) {
     return c.id === WALL_ID && (c.wave || 0) >= c.plan.waves.length;
   }
   if (c.id !== CASTLE_ID)
-    return recs.every((r) => r.finishedAt != null) || (c.firstFinish != null && game.elapsed - c.firstFinish >= 25);
+    return recs.every((r) => r.finishedAt != null) || (c.firstFinish != null && game.elapsed - c.firstFinish >= 15);
   return recs.some((r) => r.finishedAt != null) || recs.every((r) => r.out);
 }
 // Ranking: finishers by time, then the furthest along.
