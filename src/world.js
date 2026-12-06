@@ -234,9 +234,11 @@ function createActors(scene, camera, map, canvas) {
     }
     if (view.overview) {
       const f = fieldFrame(), yaw = view.yaw || 0;
-      const reach = (f.r * 1.45 + 10) * (view.watchZoom || 1);
+      // Arenas and courses from 45 degrees; a whole island lower, about 30, so it reads as a coast.
+      const low = !map.course, along = low ? 0.87 : 0.72, up = low ? 0.5 : 0.72;
+      const reach = (f.r * (low ? 1.2 : 1.45) + 10) * (view.watchZoom || 1);
       camFocus.set(f.x, f.y, f.z);
-      desired.set(f.x + Math.sin(yaw) * reach * 0.72, f.y + reach * 0.72, f.z + Math.cos(yaw) * reach * 0.72);
+      desired.set(f.x + Math.sin(yaw) * reach * along, f.y + reach * up, f.z + Math.cos(yaw) * reach * along);
       look.copy(camFocus);
       camera.position.lerp(desired, previousId === "overview" ? 1 - Math.exp(-step * 5) : 1);
       previousId = "overview";
