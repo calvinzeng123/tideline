@@ -5,7 +5,7 @@ import { FLIGHT_CHALLENGES, FLIGHT_DECK_Y, flightDeckHeight, flightFrame, flight
 import { FAULT_COLLAPSE, openingFieldChoice, practiceFields } from "./practice-fields.js";
 import { advanceCollapse, arrivalGround, lostAt, planCollapse, WARNING_TIME } from "./ground-collapse.js";
 import { getMap, FIELD_IDS, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, HEX_ID, HILL_ID, TAG_ID, arenaKind, shoves, hillZone, inZone, hexKey, isArena, planArena, wallAt, wallPush, WALL_DEPTH, STAGE_BACK, ENERGY_MAX, FIRE_COST, courseConstrain, courseContact, courseFloor, courseFrame, courseLayout, isCourse, planTrap, trapById, trapReady, wardenMove } from "./course.js";
 import {
   DISASTERS,
   G,

@@ -33,6 +33,7 @@ const paths = {
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   castle: '<path d="M3 21V9h3V6h3v3h2V4h2v5h2V6h3v3h3v12h-6v-5a2 2 0 0 0-4 0v5z"/>',
   wall: '<path d="M3 4h18v16H3zM3 9h18M3 14h18M8 4v5m8-5v5M12 9v5m-6 0v6m12-6v6"/><path d="M10 20v-4a2 2 0 0 1 4 0v4"/>',
+  plank: '<rect x="2" y="9" width="5" height="11" rx="1"/><rect x="17" y="9" width="5" height="11" rx="1"/><path d="M7 11h10v2.5H7z"/>',
   hex: '<path d="M12 2.5 20.2 7.3v9.4L12 21.5l-8.2-4.8V7.3z"/><path d="M12 7.5 16 9.8v4.4L12 16.5l-4-2.3V9.8z"/>',
   crown: '<path d="M3 18 4.5 7l5 5L12 4l2.5 8 5-5L21 18z"/><path d="M4 21h16"/>',
   fin: '<path d="M4 17q4-13 14-14-4 6-2 14"/><path d="M2 19q2.5-2 5 0t5 0 5 0 5 0"/>',

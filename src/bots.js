@@ -8,7 +8,7 @@ import { flightDeckHeight, flightFrame, flightContact } from "./flight.js";
 import { CABIN_ID, isCabinRide } from "./cabin.js";
 import { cabinBotInput } from "./cabin-bot.js";
 import { localThreatAt } from "./evolving-hazards.js";
-import { courseContact, courseFloor, courseFrame, courseLayout, courseGround, colorBoard, colorCell, cellCenter as colorCellCenter, hillZone, inZone, hexCell, CRACK, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, WALL_ID, LAST_ID, wallAt, WALL_DEPTH, RINGS, TILE_WARN, sweepAngle } from "./course.js";
+import { courseContact, courseFloor, courseFrame, courseLayout, courseGround, colorBoard, colorCell, cellCenter as colorCellCenter, hillZone, inZone, hexCell, CRACK, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, WALL_ID, PLANK_ID, wallAt, WALL_DEPTH, padState, padHalf, plankState, plankSpan, PAD_SIZE, PAD_WARN } from "./course.js";
 
 const NAMES = ["BOT · 白帆", "BOT · 海燕", "BOT · 灯塔", "BOT · 浪花", "BOT · 礁石", "BOT · 海鸥", "BOT · 锚链", "BOT · 潮声", "BOT · 星港", "BOT · 渔火", "BOT · 风帆"];
 // A room always keeps one seat for a person.
@@ -239,45 +239,75 @@ function wallBotInput(game, p, memory) {
   if (h.kind === "window" && memory.slip !== "nojump" && p.grounded && eta > 0 && eta < 0.36) move.jump = true;
   return move;
 }
-// Last stand: keep to tiles that are not about to fall, nearer the middle; hop the sweeper;
-// shove a rival who is closer to the edge.
-function lastBotInput(game, p, memory) {
-  const c = game.course, L = courseLayout(c.id), t = c.t, drops = c.plan?.drops ?? [];
-  const safe = (x, z, ahead) => {
-    const r = Math.hypot(x, z);
-    if (r > L.radius - 0.5) return false;
-    const ring = RINGS.findIndex(([r0, r1]) => r >= r0 && r < r1);
-    if (ring <= 0) return true;
-    const n = RINGS[ring][2], first = RINGS.slice(0, ring).reduce((s, q) => s + q[2], 0);
-    const at = drops[first + Math.min(n - 1, Math.floor(((Math.atan2(z, x) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2 / n)))];
-    return at == null || at - TILE_WARN - ahead > t;
+// Plank bridges: stay on a pad that is not sinking; when it warns, cross a plank that will stay
+// out to a pad that will stay up. On a plank that is pulling in, run for its anchor.
+// Bots react late now and then, and sometimes trust a plank that is about to go.
+function plankBotInput(game, p, memory) {
+  const c = game.course, L = courseLayout(c.id), plan = c.plan, t = c.t, H = PAD_SIZE / 2;
+  const onPad = L.pads.find((q) => Math.abs(p.x - q.x) <= H && Math.abs(p.z - q.z) <= H);
+  const onPlank = onPad ? null : L.planks.find((k) => k.axis === "x"
+    ? Math.abs(p.z - k.at) <= 0.6 && p.x >= k.from - 0.1 && p.x <= k.to + 0.1
+    : Math.abs(p.x - k.at) <= 0.6 && p.z >= k.from - 0.1 && p.z <= k.to + 0.1);
+  // What the bot has noticed: warnings it has seen for a moment.
+  memory.react ??= 0.35 + Math.random() * 0.6;
+  const seen = (warnAt) => t >= warnAt + memory.react;
+  const padBad = (i, ahead = 0) => {
+    const st = padState(plan, i, t + ahead);
+    return st.gone || (st.at != null && st.warn > 0 && seen(st.at - PAD_WARN));
   };
-  memory.home ??= { a: p.slot * 2.1, r: 1.2 + (p.slot % 3) * 0.6 };
-  let goal = null;
-  for (const r of [7.8, 5, 2.2, 0.9]) {
-    const x = Math.cos(memory.home.a) * r, z = Math.sin(memory.home.a) * r;
-    if (safe(x, z, 4)) { goal = { x, z }; break; }
+  // A plank to cross toward `to`: out now, and either staying out for the crossing or pulling in
+  // toward `to` (then it carries you the right way if you step on at once).
+  const plankOk = (k, to, ahead) => {
+    const now = plankState(plan, k.i, t);
+    if (now.extent < 1) return false;
+    if (memory.trusting) return true;
+    if ((plan?.anchor?.[k.i] ?? k.a) === to && (now.warn === 0 || now.at - t > 0.5)) return true;
+    const soon = plankState(plan, k.i, t + ahead);
+    return soon.extent >= 1 && soon.warn === 0;
+  };
+  const centre = (i) => { const k = Math.min(1, padHalf(plan, i, t) / (PAD_SIZE / 2)); return { x: L.pads[i].x + memory.offX * k * k, z: L.pads[i].z + memory.offZ * k * k }; };
+  memory.offX ??= (Math.random() - 0.5) * 1.6;
+  memory.offZ ??= (Math.random() - 0.5) * 1.6;
+  if (onPlank) {
+    const st = plankState(plan, onPlank.i, t), anchor = plan?.anchor?.[onPlank.i] ?? onPlank.a;
+    let dest = memory.dest != null && (memory.dest === onPlank.a || memory.dest === onPlank.b) ? memory.dest : null;
+    if (st.warn > 0 && seen(st.at - 1.5) || st.extent < 1) dest = anchor;
+    if (dest == null) dest = padBad(onPlank.a) ? onPlank.b : onPlank.a;
+    const q = L.pads[dest], along = onPlank.axis === "x" ? { x: q.x, z: onPlank.at } : { x: onPlank.at, z: q.z };
+    // Keep to the middle of the plank, with a little wobble that grows over the round.
+    const wobble = (memory.wobble ??= 0) + Math.sin(memory.clock * 3 + p.slot) * Math.min(0.35, 0.08 + t * 0.002);
+    const goal = onPlank.axis === "x" ? { x: along.x, z: along.z + wobble } : { x: along.x + wobble, z: along.z };
+    const move = toward(p, goal, 0.2, st.extent < 1 || st.warn > 0);
+    return move;
   }
-  if (!goal) goal = { x: 0, z: 0 };
-  if (!safe(p.x, p.z, 0.6)) goal = { x: p.x * 0.3, z: p.z * 0.3 };
-  const move = toward(p, goal, 0.4);
-  // The sweeper: jump when the bar is about to pass under.
-  const a = sweepAngle(c.plan, t + 0.28);
-  if (a != null && p.grounded) {
-    const r = Math.hypot(p.x, p.z), off = Math.abs(p.x * Math.sin(a) - p.z * Math.cos(a));
-    if (r < RINGS[2][1] + 0.4 && off < 0.75) move.jump = true;
+  if (!onPad) return toward(p, { x: 0, z: 0 }, 0.3, false);
+  memory.dest = null;
+  if (!padBad(onPad.i)) {
+    // Not sinking: drift toward a calm spot on the pad.
+    memory.trusting = false;
+    return toward(p, centre(onPad.i), 0.35, false);
   }
-  // A rival in reach, nearer the edge than us: shove.
-  if (game.phase === "impact" && memory.clock - (memory.shoved ?? -9) > 1.2) {
-    const rival = game.players.find((q) => q !== p && c.runners[q.id] && !c.runners[q.id].out && q.space === "field" &&
-      distance(p, q) < 1.6 && Math.hypot(q.x, q.z) > Math.hypot(p.x, p.z) - 0.3);
-    if (rival && Math.random() < 0.55) {
-      memory.shoved = memory.clock;
-      const d = distance(p, rival);
-      return { x: (rival.x - p.x) / d * 0.4, z: (rival.z - p.z) / d * 0.4, jump: false, sprint: false, use: true };
-    }
+  // Pick a way off: a plank that stays out to a pad that stays up, preferring the busier hubs.
+  if (memory.plannedAt !== onPad.i + ":" + Math.floor(t)) {
+    memory.plannedAt = onPad.i + ":" + Math.floor(t);
+    memory.trusting = Math.random() < 0.12;
   }
-  return move;
+  const ways = L.planks.filter((k) => k.a === onPad.i || k.b === onPad.i).map((k) => {
+    const other = k.a === onPad.i ? k.b : k.a;
+    const ok = plankOk(k, other, 2.2) && !padBad(other, 0) && !padState(plan, other, t + 2.5).gone;
+    const hub = L.planks.filter((q) => q.a === other || q.b === other).length;
+    return { k, other, score: (ok ? 10 : 0) + hub - distance(p, L.pads[other]) * 0.1 };
+  }).sort((a, b) => b.score - a.score);
+  const way = ways[0];
+  if (!way || way.score < 10) return toward(p, centre(onPad.i), 0.35, false);
+  memory.dest = way.other;
+  const k = way.k, end = k.a === onPad.i ? k.from : k.to;
+  const mouth = k.axis === "x" ? { x: end, z: k.at } : { x: k.at, z: end };
+  // Line up with the plank before stepping on.
+  const lined = k.axis === "x" ? Math.abs(p.z - k.at) < 0.25 : Math.abs(p.x - k.at) < 0.25;
+  const goal = lined ? (k.axis === "x" ? { x: L.pads[way.other].x, z: k.at } : { x: k.at, z: L.pads[way.other].z })
+    : { x: k.axis === "x" ? mouth.x - Math.sign(mouth.x - onPad.x) * 0.6 : mouth.x, z: k.axis === "z" ? mouth.z - Math.sign(mouth.z - onPad.z) * 0.6 : mouth.z };
+  return toward(p, goal, 0.15, true);
 }
 // Walk toward a goal (or away from a threat) along whichever of 16 headings keeps the feet on
 // the floor and does not run into a container or pillar in the next stretch.
@@ -475,8 +505,8 @@ function courseInput(game, p, memory) {
   if (c.id === HEX_ID) return game.phase === "impact" ? hexBotInput(game, p, memory) : WAIT;
   if (c.id === HILL_ID) return game.phase === "impact" ? hillBotInput(game, p, memory) : WAIT;
   if (c.id === TAG_ID) return game.phase === "impact" ? tagBotInput(game, p, memory) : WAIT;
-  if (c.id === LAST_ID) return game.phase === "impact" ? lastBotInput(game, p, memory)
-    : toward(p, { x: Math.cos(p.slot * 2.1) * 6, z: Math.sin(p.slot * 2.1) * 6 });
+  if (c.id === PLANK_ID) return game.phase === "impact" ? plankBotInput(game, p, memory)
+    : toward(p, { x: ((p.slot % 3) - 1) * 0.9, z: (Math.floor(p.slot / 3) % 3 - 1) * 0.9 }, 0.3, false);
   if (game.phase !== "impact") {
     const goal = { x: ((p.slot % 4) - 1.5) * 1.6, z: L.gateZ + 1 + Math.floor(p.slot / 4) * 1.2 };
     const d = distance(p, goal);

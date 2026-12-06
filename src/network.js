@@ -13,12 +13,12 @@ import {
 import { normalizeInput } from "./room.js";
 import { emitSignal, liveSignals } from "./crew-signals.js";
 import { addSoloBots, createBotController, setBotCount } from "./bots.js";
-import { CASTLE_ID, LAST_ID, HILL_ID, TAG_ID } from "./course.js";
+import { CASTLE_ID, HILL_ID, TAG_ID } from "./course.js";
 
 function soloSession({ name, onState, practice, practiceForm, bots = false, botCount = bots ? 3 : 0, loadout }) {
   const id = "solo";
   // The castle wants a warden and rivals: a lone player gets three bots.
-  if ([CASTLE_ID, LAST_ID, HILL_ID, TAG_ID].includes(practice) && botCount < 2) botCount = 3;
+  if ([CASTLE_ID, HILL_ID, TAG_ID].includes(practice) && botCount < 2) botCount = 3;
   const state = newGame("");
   const inputs = new Map();
   addPlayer(state, id, name);

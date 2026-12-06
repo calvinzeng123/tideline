@@ -33,7 +33,7 @@ import { radar } from "./radar.js";
 import { nearbyThreat, relativeBearing } from "./threat-cues.js";
 import { hazardTitle, hazardTip, hazardAdvice, mapHazardKeys } from "./field-guidance.js";
 import { getMap, airKind } from "./terrain.js";
-import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, arenaKind, shoves, colorBoard, colorCell, hillZone, inZone, hexKey, CRACK, isArena, wallAt, WALL_DEPTH, WAVES, RINGS, TILE_WARN, sweepAngle, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame } from "./course.js";
+import { COURSE_INFO, CASTLE_ID, RACE_ID, WALL_ID, PLANK_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, arenaKind, shoves, colorBoard, colorCell, hillZone, inZone, hexKey, CRACK, isArena, wallAt, WALL_DEPTH, WAVES, padState, padHalf, plankState, PAD_SIZE, isCourse, TRAPS, trapById, trapLive, trapReady, ENERGY_MAX, FIRE_COST, MAX_TRAPS, courseLayout, courseHint, courseFrame } from "./course.js";
 import { SIGNALS } from "./crew-signals.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1076,7 +1076,7 @@ function showCourseOutcome(next, report) {
   const mine = report.survivors.includes(session.id), first = report.survivorNames[0];
   $("#outcome-place").textContent = report.sceneName + " · " + info.title + " · 第 " + report.round + " 回合";
   const arena = isArena(c.id), many = report.survivors.length > 1, kind = arenaKind(c.id);
-  const lastWords = { [WALL_ID]: ["你穿过了最后的墙！", " 穿墙到最后"], [LAST_ID]: ["你是最后站在台上的人！", " 留在了台上"],
+  const lastWords = { [WALL_ID]: ["你穿过了最后的墙！", " 穿墙到最后"], [PLANK_ID]: ["你是最后留在石台上的人！", " 留在了石台上"],
     [COLOR_ID]: ["你是最后站对颜色的人！", " 站到了最后"], [HEX_ID]: ["你是最后一个还在冰上的人！", " 留在了冰上"] }[c.id] ?? ["你坚持到了最后！", " 坚持到了最后"];
   $("#outcome-title").textContent = kind === "score"
     ? (mine ? (many ? "你和对手并列第一！" : "你占领了山头！") : first ? first + (many ? " 等人并列第一" : " 占领了山头") : "这回合没人得分")
@@ -1094,7 +1094,7 @@ function showCourseOutcome(next, report) {
   const time = (r) => kind === "score" ? r.progress + " 分"
     : kind === "tag" ? (r.shark ? "最初的鲨鱼" : r.progress == null ? "没被抓到" : "第 " + r.progress + " 秒被抓")
     : arena
-    ? (c.id === WALL_ID ? (r.out ? "穿过 " + r.progress + " 面墙后落水" : "穿过 " + r.progress + " 面墙 · 站到最后") : (r.out ? "坚持 " + r.progress + " s" : c.id === LAST_ID ? "留在台上" : "坚持到最后"))
+    ? (c.id === WALL_ID ? (r.out ? "穿过 " + r.progress + " 面墙后落水" : "穿过 " + r.progress + " 面墙 · 站到最后") : (r.out ? "坚持 " + r.progress + " s" : c.id === PLANK_ID ? "留在台上" : "坚持到最后"))
     : r.time != null ? r.time.toFixed(1) + " s" : r.out ? "出局 · " + r.progress + " m" : "检查点 " + r.cp + " · " + r.progress + " m";
   const members = $("#outcome-members");
   members.classList.add("course-ranking");
@@ -1591,10 +1591,9 @@ function arenaHud(local, me, rec, time) {
   const recs = Object.values(c.runners), standing = recs.filter((r) => !r.out).length;
   let objective = "", distance = "", urgent = false;
   let detail = (wall ? "已穿过 " + (c.wave || 0) + "/" + WAVES + " 面墙　" : "") + "存活 " + standing + "/" + recs.length;
-  if (!wall) detail += "　Q 推人" + ((me.shoveReadyAt ?? 0) > local.elapsed ? "（冷却）" : "");
   if (rec.out) return { objective: "你掉进海里出局了，观战中", distance: "", detail, urgent: false };
   if (local.phase === "warning") {
-    objective = wall ? "墙马上就来：绿框是门洞，站进去；橙框是窗洞，墙到面前时起跳" : "站台马上开始塌落：闪红的地块快离开，按 Q 推人";
+    objective = wall ? "墙马上就来：绿框是门洞，站进去；橙框是窗洞，墙到面前时起跳" : "闪红的石台会沉，闪黄的木桥会缩回：过桥换台，桥上往桥根跑";
     return { objective, distance: time + " s", detail, urgent: time <= 3 };
   }
   if (wall) {
@@ -1611,15 +1610,29 @@ function arenaHud(local, me, rec, time) {
     } else objective = "最后一面墙已经过去了，坚持住！";
     if (me.wallAt != null && local.elapsed - me.wallAt < 0.4) { objective = "被墙推着走！快找洞"; urgent = true; }
   } else {
-    const frame = courseFrame(c.id, c, c.t);
-    const under = frame.tiles.find((tile) => tile.fall == null && tileHas(tile.i, me.x, me.z));
-    const a = sweepAngle(c.plan, c.t + 0.5);
-    const bar = a != null && Math.hypot(me.x, me.z) < RINGS[2][1] && Math.abs(me.x * Math.sin(a) - me.z * Math.cos(a)) < 1.2;
-    const left = c.plan?.drops?.filter((at) => at != null && at > c.t).length ?? 0;
-    objective = left ? "留在台上，按 Q 把身边的人推下去" : "只剩中央站台，扫杆越来越快！";
-    if (bar) { objective = "扫杆来了，跳！"; urgent = true; }
-    if (under) { objective = "脚下的地块要塌了！快离开"; urgent = true; }
-    distance = left ? left + " 块待塌" : "";
+    // Plank bridges: what is under me, and what it is about to do.
+    const L = courseLayout(PLANK_ID), H = PAD_SIZE / 2, t = c.t;
+    const pad = L.pads.find((q) => Math.abs(me.x - q.x) <= H && Math.abs(me.z - q.z) <= H);
+    const plank = pad ? null : L.planks.find((k) => k.axis === "x"
+      ? Math.abs(me.z - k.at) <= 0.6 && me.x >= k.from && me.x <= k.to : Math.abs(me.x - k.at) <= 0.6 && me.z >= k.from && me.z <= k.to);
+    const alive = L.pads.filter((q) => !padState(c.plan, q.i, t).gone).length;
+    detail += "　石台 " + alive + "/9";
+    const sh = c.plan?.shrink;
+    objective = "站在石台上，看到闪红就过桥换台";
+    if (pad) {
+      const st = padState(c.plan, pad.i, t);
+      if (st.warn > 0) { objective = "脚下的石台要沉了！快过桥"; distance = Math.max(0, st.at - t).toFixed(1) + " s"; urgent = true; }
+      else if (pad.i === 4 && sh && t > sh.from) { objective = "中央石台在缩小，站稳别被挤下去！"; distance = (padHalf(c.plan, 4, t) * 2).toFixed(1) + " m"; urgent = true; }
+    } else if (plank) {
+      const st = plankState(c.plan, plank.i, t), home = L.pads[c.plan?.anchor?.[plank.i] ?? plank.a];
+      if (st.warn > 0 || st.extent < 1) {
+        objective = "木桥在缩回！往桥根那座石台跑（桥是往那边收的）";
+        distance = Math.round(Math.hypot(home.x - me.x, home.z - me.z)) + " m";
+        urgent = true;
+      }
+      else objective = "走稳，别从桥边掉下去";
+    }
+    if (sh && t > sh.from - 3 && t < sh.from && !urgent) objective = "决赛：只剩中央石台，它会越缩越小";
   }
   return { objective, distance, detail, urgent };
 }
@@ -1689,10 +1702,6 @@ function moreHud(local, me, rec, time) {
   return { objective, distance, detail, urgent };
 }
 const ZONE_NOTICE_HUD = 3.5;
-function tileHas(i, x, z) {
-  const tile = courseLayout(LAST_ID).tiles[i], r = Math.hypot(x, z), a = (Math.atan2(z, x) + Math.PI * 2) % (Math.PI * 2);
-  return r >= tile.r0 && r < tile.r1 && a >= tile.a0 && a < tile.a1;
-}
 let courseEventSeen = { key: "", n: 0 };
 function courseEvents(local) {
   const c = local.course;

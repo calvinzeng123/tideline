@@ -1,4 +1,4 @@
-import { CASTLE_ID, LAST_ID, WALL_ID, COLOR_ID, HEX_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, courseFrame, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH } from "./course.js";
+import { CASTLE_ID, PLANK_ID, PAD_SIZE, PLANK_W, plankSpan, WALL_ID, COLOR_ID, HEX_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, courseFrame, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH } from "./course.js";
 
 // The course from above, scrolled to follow you (or the warden's view), up the track.
 export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = null) {
@@ -14,19 +14,19 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
   ctx.fillStyle = state.flight === CASTLE_ID ? "#0f2b2a" : "#0c3550";
   ctx.fillRect(0, 0, size, size);
   const frame = c ? courseFrame(state.flight, c, c.t) : null;
-  if (state.flight === LAST_ID) {
-    const states = new Map((frame?.tiles ?? []).map((t) => [t.i, t]));
-    for (const tile of L.tiles) {
-      const st = states.get(tile.i);
-      if (st?.fall != null) continue;
-      ctx.fillStyle = st ? "#ff6a4a" : tile.ring % 2 ? "#d7e3e8" : "#9fd8cf";
-      ctx.beginPath();
-      if (tile.r0 === 0) ctx.arc(sx(0), sz(0), tile.r1 * scale, 0, Math.PI * 2);
-      else {
-        ctx.arc(sx(0), sz(0), tile.r1 * scale - 0.5, tile.a0, tile.a1);
-        ctx.arc(sx(0), sz(0), tile.r0 * scale + 0.5, tile.a1, tile.a0, true);
-      }
-      ctx.fill();
+  if (state.flight === PLANK_ID && frame?.pads) {
+    for (const st of frame.planks) {
+      const k = L.planks[st.i], [lo, hi] = plankSpan(L, c.plan, k, st.extent);
+      if (hi - lo < 0.05) continue;
+      ctx.fillStyle = st.warn > 0 ? "#ffd24a" : "#c99a62";
+      if (k.axis === "x") ctx.fillRect(sx(lo), sz(k.at - PLANK_W / 2), (hi - lo) * scale, PLANK_W * scale);
+      else ctx.fillRect(sx(k.at - PLANK_W / 2), sz(lo), PLANK_W * scale, (hi - lo) * scale);
+    }
+    for (const st of frame.pads) {
+      if (st.gone) continue;
+      const q = L.pads[st.i], h = st.half;
+      ctx.fillStyle = st.warn > 0 ? "#ff6a4a" : "#9fd8cf";
+      ctx.fillRect(sx(q.x - h), sz(q.z - h), 2 * h * scale, 2 * h * scale);
     }
   }
   if (state.flight === COLOR_ID) {
@@ -56,7 +56,7 @@ export function drawCourseRadar(ctx, size, state, selfId, yaw, large, focus = nu
     }
   }
   for (const b of L.blocks) {
-    if (b.kind === "disc" || b.tone === "neon") continue;
+    if (b.kind === "disc" || b.tone === "neon" || state.flight === PLANK_ID) continue;
     ctx.fillStyle = b.kind === "container" ? ["#c8402f", "#2f6fb8", "#3c9a5a", "#e08a2a"][b.tone ?? 0] : b.kind === "crate" ? "#c9925a"
       : b.tone === "court" ? "#cdb48a" : b.tone === "pier" ? "#8f8070" : b.kind === "ruin" ? "#a88a66"
       : b.kind === "wall" || b.kind === "pillar" || b.kind === "tower" ? "#8c7a66"

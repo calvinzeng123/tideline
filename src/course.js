@@ -9,19 +9,19 @@ import { flightContact } from "./flight.js";
 export const RACE_ID = "course-race";
 export const CASTLE_ID = "course-castle";
 export const WALL_ID = "course-wall";
-export const LAST_ID = "course-last";
+export const PLANK_ID = "course-plank";
 export const COLOR_ID = "course-color";
 export const HEX_ID = "course-hex";
 export const HILL_ID = "course-hill";
 export const TAG_ID = "course-tag";
-export const COURSE_IDS = Object.freeze([RACE_ID, CASTLE_ID, WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID]);
+export const COURSE_IDS = Object.freeze([RACE_ID, CASTLE_ID, WALL_ID, PLANK_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID]);
 export const isCourse = (id) => COURSE_IDS.includes(id);
 // Arenas are survival rounds on one stage: no finish line, the last ones standing win.
-export const isArena = (id) => [WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID].includes(id);
+export const isArena = (id) => [WALL_ID, PLANK_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID].includes(id);
 // How an arena is won: the last ones standing, the most points, or never being caught.
 export const arenaKind = (id) => id === HILL_ID ? "score" : id === TAG_ID ? "tag" : isArena(id) ? "survive" : null;
 // Modes where Q shoves the player in front.
-export const shoves = (id) => id === LAST_ID || id === HILL_ID;
+export const shoves = (id) => id === HILL_ID;
 
 export const COURSE_INFO = Object.freeze({
   [RACE_ID]: Object.freeze({
@@ -45,12 +45,12 @@ export const COURSE_INFO = Object.freeze({
     tip: "看地面的提示框：绿色是门洞，站进去别动；橙色是窗洞，墙到面前时起跳。在门洞里跳起来会撞到门楣。被推下台就出局，坚持到最后一面墙或成为最后一人即获胜。",
     warning: 5, impact: 120,
   }),
-  [LAST_ID]: Object.freeze({
-    id: LAST_ID, title: "最后站台", english: "LAST STAND", icon: "target", art: "course-last",
-    action: "平台一圈圈塌掉，把别人推下去",
-    line: "海上的圆形站台从外圈开始一块块塌落，中央的扫杆越转越快。按 Q 把身边的人推下去，最后留在台上的人赢。",
-    tip: "闪红的地块两秒后塌落，赶紧离开。扫杆转过来时跳过去。Q（手机上点「推」）把面前的人推开，推完要等一秒。掉进海里就出局。",
-    warning: 5, impact: 95,
+  [PLANK_ID]: Object.freeze({
+    id: PLANK_ID, title: "伸缩独木桥", english: "PLANK BRIDGES", icon: "plank", art: "course-plank",
+    action: "过独木桥换平台，别被收回的桥带下水",
+    line: "九座石台立在海上，中间连着窄窄的独木桥。木桥会缩回石台再伸出来，石台也会轮流沉下水，最后只剩两座台和一座桥。",
+    tip: "石台闪红两秒半后下沉，赶紧过桥去别的台；木桥闪黄就要缩回，桥上的人往桥根（缩进去的那头）跑。掉进海里就出局，最后留下的人获胜。",
+    warning: 5, impact: 110,
   }),
   [COLOR_ID]: Object.freeze({
     id: COLOR_ID, title: "颜色站位", english: "COLOR RUSH", icon: "grid", art: "course-color",
@@ -173,21 +173,77 @@ function wallLayout() {
     hints: [[Infinity, "看地面提示框：绿框站进去，橙框到时起跳"]],
   };
 }
-// ---- Last stand: a round stage in four rings of tiles ----
-export const RINGS = Object.freeze([[0, 3.4, 1], [3.4, 6.4, 8], [6.4, 9.2, 12], [9.2, 11.6, 16]]);
-function lastLayout() {
-  const T = 3, R = RINGS.at(-1)[1];
-  const tiles = [];
-  RINGS.forEach(([r0, r1, n], ring) => {
-    for (let k = 0; k < n; k++) tiles.push({ i: tiles.length, ring, r0, r1, a0: k * TAU / n, a1: (k + 1) * TAU / n });
-  });
+// ---- Plank bridges: nine stone pads joined by planks that slide in and out ----
+export const PAD_AT = Object.freeze([-8, 0, 8]), PAD_SIZE = 3.2, PLANK_W = 1, PAD_WARN = 2.5, PLANK_WARN = 1.5, RETRACT = 1.4, SINK = 0.7, RISE = 1.2;
+function plankLayout() {
+  const T = 3, H = PAD_SIZE / 2;
+  const pads = [], planks = [];
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) pads.push({ i: pads.length, row, col, x: PAD_AT[col], z: PAD_AT[row] });
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 2; col++) {
+    const a = row * 3 + col, b = a + 1, z = PAD_AT[row];
+    planks.push({ i: planks.length, a, b, axis: "x", from: PAD_AT[col] + H, to: PAD_AT[col + 1] - H, at: z });
+  }
+  for (let col = 0; col < 3; col++) for (let row = 0; row < 2; row++) {
+    const a = row * 3 + col, b = a + 3, x = PAD_AT[col];
+    planks.push({ i: planks.length, a, b, axis: "z", from: PAD_AT[row] + H, to: PAD_AT[row + 1] - H, at: x });
+  }
   return {
-    id: LAST_ID, name: "最后站台", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
-    spawn: { x: 0, z: 0 }, lookAt: { x: 0, z: -14 },
-    checkpoints: [], path: [], machines: [], tower: null, tiles, radius: R,
-    blocks: [span("disc", -R, R, -R, R, T, { r: R, cx: 0, cz: 0, tone: "disc" })],
-    hints: [[Infinity, "闪红的地块要塌了，往中间站，按 Q 推人"]],
+    id: PLANK_ID, name: "独木桥海湾", floorY: T, killY: 0.6, gateZ: null, finishZ: -Infinity, arena: true,
+    spawn: { x: 0, z: 0 }, lookAt: { x: 0, z: -14 }, checkpoints: [], path: [], machines: [], tower: null, pads, planks,
+    blocks: [
+      ...pads.map((q) => rect("pad", q.x, q.z, PAD_SIZE, PAD_SIZE, T, { pad: q.i, bottom: T - 0.6, tone: "stone" })),
+      ...planks.map((k) => k.axis === "x"
+        ? span("plank", k.from, k.to, k.at - PLANK_W / 2, k.at + PLANK_W / 2, T, { plank: k.i, bottom: T - 0.3 })
+        : span("plank", k.at - PLANK_W / 2, k.at + PLANK_W / 2, k.from, k.to, T, { plank: k.i, bottom: T - 0.3 })),
+    ],
+    hints: [[Infinity, "红台要沉、黄桥要收：过桥换台，桥上往桥根跑"]],
   };
+}
+// A pad at time t: how far through its warning, whether it is gone, and how far down it sits (0..1).
+export function padState(plan, i, t) {
+  for (const e of plan?.sinks ?? []) {
+    if (e.pad !== i || t < e.at - PAD_WARN || t >= e.back + RISE) continue;
+    if (t < e.at) return { warn: 1 - (e.at - t) / PAD_WARN, gone: false, down: 0, at: e.at, back: e.back };
+    const down = t < e.back ? Math.min(1, (t - e.at) / SINK) : 1 - (t - e.back) / RISE;
+    return { warn: 0, gone: true, down, at: e.at, back: e.back };
+  }
+  return { warn: 0, gone: false, down: 0, at: null, back: null };
+}
+// Half the side of a pad's top at time t: the centre pad shrinks in the finale.
+export function padHalf(plan, i, t) {
+  const sh = plan?.shrink, H = PAD_SIZE / 2;
+  if (i !== 4 || !sh || t <= sh.from) return H;
+  return H - (H - sh.min) * Math.min(1, (t - sh.from) / (sh.to - sh.from));
+}
+// A plank at time t: how much of it reaches out from its anchor pad (0..1), and its warning.
+export function plankState(plan, i, t) {
+  for (const e of plan?.slides?.[i] ?? []) {
+    if (t < e.at - PLANK_WARN || t >= e.back + RETRACT) continue;
+    if (t < e.at) return { extent: 1, warn: 1 - (e.at - t) / PLANK_WARN, at: e.at, back: e.back };
+    const extent = t < e.at + RETRACT ? 1 - (t - e.at) / RETRACT : t < e.back ? 0 : (t - e.back) / RETRACT;
+    return { extent, warn: t < e.back ? 1 : 0, at: e.at, back: e.back };
+  }
+  return { extent: 1, warn: 0, at: null, back: null };
+}
+// The stretch of a plank that is out, along its axis.
+export function plankSpan(L, plan, k, extent) {
+  const len = k.to - k.from, home = plan?.anchor?.[k.i] ?? k.a;
+  return home === k.a ? [k.from, k.from + extent * len] : [k.to - extent * len, k.to];
+}
+function plankFloor(L, course, x, z, feet) {
+  const t = course?.t ?? 0, plan = course?.plan;
+  for (const b of L.blocks) {
+    if (b.top > feet + STEP_UP || !inside(b, x, z)) continue;
+    if (b.pad != null) {
+      const q = L.pads[b.pad], half = padHalf(plan, b.pad, t);
+      if (!padState(plan, b.pad, t).gone && Math.abs(x - q.x) <= half && Math.abs(z - q.z) <= half) return b.top;
+      continue;
+    }
+    const k = L.planks[b.plank], [lo, hi] = plankSpan(L, plan, k, plankState(plan, k.i, t).extent);
+    const u = k.axis === "x" ? x : z;
+    if (u >= lo && u <= hi) return b.top;
+  }
+  return -Infinity;
 }
 
 // ---- Color rush: an 8 x 8 floor of coloured tiles ----
@@ -280,13 +336,13 @@ function tagLayout() {
   };
 }
 
-const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout(), [WALL_ID]: wallLayout(), [LAST_ID]: lastLayout(),
+const layouts = { [RACE_ID]: raceLayout(), [CASTLE_ID]: castleLayout(), [WALL_ID]: wallLayout(), [PLANK_ID]: plankLayout(),
   [COLOR_ID]: colorLayout(), [HEX_ID]: hexLayout(), [HILL_ID]: hillLayout(), [TAG_ID]: tagLayout() };
 export const courseLayout = (id) => layouts[id] || null;
 
 const inside = (b, x, z) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 &&
   (b.r == null || Math.hypot(x - b.cx, z - b.cz) <= b.r);
-export const walkable = (b) => b.kind === "floor" || b.kind === "pad" || b.kind === "bridge" || b.kind === "disc";
+export const walkable = (b) => b.kind === "floor" || b.kind === "pad" || b.kind === "bridge" || b.kind === "disc" || b.kind === "plank";
 
 // The highest top of any block at (x, z): the terrain as a map sees it.
 export function courseGround(L, x, z) {
@@ -486,7 +542,10 @@ export function courseFrame(id, course, t) {
   const f = { id, time: Number.isFinite(t) ? Math.max(0, t) : 0, bodies: [], warnings: [], zones: [], holes: [], wind: null, walls: [], tiles: [] };
   if (!L) return f;
   if (id === WALL_ID) wallFrame(f, course, L, f.time);
-  if (id === LAST_ID) lastFrame(f, course, L, f.time);
+  if (id === PLANK_ID) {
+    f.pads = L.pads.map((q) => ({ i: q.i, ...padState(course?.plan, q.i, f.time), half: padHalf(course?.plan, q.i, f.time) }));
+    f.planks = L.planks.map((k) => ({ i: k.i, ...plankState(course?.plan, k.i, f.time), anchor: course?.plan?.anchor?.[k.i] ?? k.a }));
+  }
   if (id === COLOR_ID) f.board = colorBoard(course?.plan, f.time);
   if (id === HILL_ID) f.zone = hillZone(L, course?.plan, f.time);
   if (id === HEX_ID) for (const [key, at] of Object.entries(course?.cracked ?? {})) {
@@ -528,17 +587,57 @@ export function planArena(id, seed, start) {
     }
     return { waves };
   }
-  if (id === LAST_ID) {
-    // Outer ring first, then inwards; the centre stays. Each tile flashes for two seconds first.
-    const L = layouts[LAST_ID], drops = L.tiles.map(() => null);
-    const windows = [null, [50, 62], [30, 45], [8, 25]];
-    for (let ring = 1; ring < RINGS.length; ring++) {
-      const ids = L.tiles.filter((tile) => tile.ring === ring).map((tile) => tile.i);
-      for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
-      const [a, b] = windows[ring];
-      ids.forEach((tid, k) => { drops[tid] = Math.round((start + a + (b - a) * k / Math.max(1, ids.length - 1)) * 100) / 100; });
+  if (id === PLANK_ID) {
+    // Corners go for good first, then three of the edges: the centre and one edge are left.
+    // Meanwhile pads sink for a few seconds in turn, and planks slide in and out.
+    const L = layouts[PLANK_ID], end = start + COURSE_INFO[PLANK_ID].impact;
+    const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const corners = shuffle([0, 2, 6, 8]), edges = shuffle([1, 3, 5, 7]), keep = edges.pop();
+    const gone = {};
+    corners.forEach((q, k) => { gone[q] = start + 30 + 8 * k; });
+    edges.forEach((q, k) => { gone[q] = start + 62 + 8 * k; });
+    // The finale: the last edge goes, and the centre pad shrinks until someone falls.
+    gone[keep] = end - 16;
+    const shrink = { from: end - 14, to: end - 2, min: 0.3 };
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const sinks = Object.entries(gone).map(([q, at]) => ({ pad: Number(q), at: r2(at), back: Infinity }));
+    // A pad and its neighbours never warn or sink together, so there is always a pad to cross to.
+    const near = (q, n) => q === n || L.planks.some((k) => (k.a === q && k.b === n) || (k.b === q && k.a === n));
+    const window = (e) => e.back === Infinity ? [e.at - PAD_WARN - 0.5, e.at + 1.5] : [e.at - PAD_WARN, e.back + RISE];
+    const busy = (q, a, b) => sinks.some((e) => { const [x, y] = window(e); return near(q, e.pad) && a < y + 0.3 && b > x - 0.3; });
+    let last = -1;
+    for (let at = start + 7; at < end - 3;) {
+      const live = L.pads.map((q) => q.i).filter((q) => (gone[q] ?? Infinity) > at + 6);
+      if (live.length < 2) { at += 1; continue; }
+      const dur = Math.max(3.2, 5 - 0.02 * (at - start));
+      const count = live.length >= 6 && at > start + 18 ? 2 : 1;
+      let made = 0;
+      for (const q of shuffle(live.filter((q) => q !== last))) {
+        if (made >= count || busy(q, at - PAD_WARN, at + dur + RISE)) continue;
+        sinks.push({ pad: q, at: r2(at), back: r2(at + dur) });
+        last = q;
+        made++;
+      }
+      at += made ? Math.max(dur + RISE + PAD_WARN + 0.4, 8 - 0.04 * (at - start)) : 1;
     }
-    return { drops, sweepFrom: start + 18, sweepFast: start + 58 };
+    sinks.sort((a, b) => a.at - b.at);
+    // A plank is anchored in the pad that lasts longer, and goes with the other one.
+    const life = (q) => gone[q] ?? Infinity;
+    const anchor = L.planks.map((k) => (life(k.a) > life(k.b) || (life(k.a) === life(k.b) && rand() < 0.5) ? k.a : k.b));
+    // Never slide a plank while either of its pads is warning or under water: that is the way out.
+    const clash = (k, a, b) => sinks.some((e) => (e.pad === k.a || e.pad === k.b) && e.back !== Infinity && a < e.back + RISE && b > e.at - PAD_WARN - 0.5);
+    const slides = L.planks.map((k) => {
+      const out = [], stop = Math.min(life(k.a), life(k.b));
+      for (let at = start + 3 + rand() * 9; at < Math.min(stop, end) - 2;) {
+        const back = at + RETRACT + 2.2 + rand() * 2.6;
+        if (back + RETRACT > stop - 1 || clash(k, at - PLANK_WARN, back + RETRACT)) { at += 1.5; continue; }
+        out.push({ at: r2(at), back: r2(back) });
+        at = back + RETRACT + Math.max(2.5, 9 - 0.07 * (at - start)) + rand() * 5;
+      }
+      if (Number.isFinite(stop)) out.push({ at: r2(stop + 0.3), back: Infinity });
+      return out;
+    });
+    return { sinks, slides, anchor, keep, shrink };
   }
   if (id === COLOR_ID) {
     const rounds = [];
@@ -571,7 +670,6 @@ export function planArena(id, seed, start) {
   if (id === TAG_ID) return { pick: rand() };
   return {};
 }
-export const TILE_WARN = 2.2;
 // Where a wall of wave `w` stands at time t, or null before it rises / after it has gone.
 export function wallAt(w, t) {
   if (t < w.at) return null;
@@ -601,26 +699,6 @@ function wallFrame(f, course, L, t) {
     if (z < STAGE_BACK - 1)
       for (const h of w.holes) stripe(f, "hole" + w.n + "-" + h.x, h.x, clamp(z + 6, STAGE_FRONT + 1.2, STAGE_BACK - 1.2), h.w - 0.1, 1.6,
         clamp((z - WALL_FROM) / 8, 0.25, 1), h.kind === "door" ? "mint" : "amber");
-  }
-}
-export function sweepAngle(plan, t) {
-  if (!plan || t < plan.sweepFrom) return null;
-  const slow = 0.7, fast = 1.05;
-  return t < plan.sweepFast ? slow * (t - plan.sweepFrom) : slow * (plan.sweepFast - plan.sweepFrom) + fast * (t - plan.sweepFast);
-}
-function lastFrame(f, course, L, t) {
-  const plan = course?.plan;
-  if (!plan?.drops) return;
-  for (const tile of L.tiles) {
-    const at = plan.drops[tile.i];
-    if (at == null || t < at - TILE_WARN) continue;
-    f.tiles.push({ i: tile.i, warn: t < at ? 1 - (at - t) / TILE_WARN : 1, fall: t >= at ? t - at : null });
-  }
-  const a = sweepAngle(plan, t);
-  if (a != null) {
-    const omega = t < plan.sweepFast ? 0.7 : 1.05;
-    body(f, "sweep", "sweeper", "bar", 0, L.floorY + 0.55, 0, { length: 2 * RINGS[2][1], r: 0.26 }, 0, 0, 0,
-      { angle: a, omega, lift: 4.6, power: 0.9, stun: 0.25 });
   }
 }
 // Color rush: which round is on, its colours, and what the board says.
@@ -654,18 +732,6 @@ export function hexKey(L, x, z, y) {
   if (layer < 0) return null;
   const i = hexCell(L, x, z);
   return i < 0 ? null : layer + ":" + i;
-}
-// Has the tile under (x, z) fallen by time t?
-export function tileGone(course, L, t, x, z) {
-  const drops = course?.plan?.drops;
-  if (!drops) return false;
-  const r = Math.hypot(x, z);
-  const ring = RINGS.findIndex(([r0, r1]) => r >= r0 && r < r1);
-  if (ring <= 0) return false;
-  const n = RINGS[ring][2], a = (Math.atan2(z, x) + TAU) % TAU;
-  const first = RINGS.slice(0, ring).reduce((sum, rr) => sum + rr[2], 0);
-  const at = drops[first + Math.min(n - 1, Math.floor(a / (TAU / n)))];
-  return at != null && t >= at;
 }
 // A wall meets a player: shove them along with it (or back, if they are behind it).
 export const ARENA_RADIUS = RADIUS, ARENA_HEIGHT = HEIGHT;
@@ -715,7 +781,7 @@ export function courseFloor(game, x, z, feet) {
   const L = layouts[game.flight];
   const top = courseStatic(L, x, z, feet);
   if (top === L.floorY && game.course?.traps?.length && holeAt(game.course, game.course.t, x, z)) return -Infinity;
-  if (top === L.floorY && game.flight === LAST_ID && tileGone(game.course, L, game.course?.t ?? 0, x, z)) return -Infinity;
+  if (game.flight === PLANK_ID) return plankFloor(L, game.course, x, z, feet);
   if (top === L.floorY && game.flight === COLOR_ID) {
     const b = colorBoard(game.course?.plan, game.course?.t ?? 0), i = colorCell(x, z);
     if (b?.phase === "drop" && i >= 0 && Number(b.cells[i]) !== b.safe) return -Infinity;

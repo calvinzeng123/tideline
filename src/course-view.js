@@ -1,5 +1,5 @@
 import * as T from "three";
-import { CASTLE_ID, RACE_ID, WALL_ID, LAST_ID, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, cellCenter, TRAPS, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH, WALL_HALF, WALL_TOP } from "./course.js";
+import { CASTLE_ID, RACE_ID, WALL_ID, PLANK_ID, PAD_SIZE, PLANK_W, plankSpan, COLOR_ID, HEX_ID, HILL_ID, TAG_ID, COLORS, GRID, CELL, HEX_SIZE, cellCenter, TRAPS, courseLayout, trapById, trapLive, trapReady, wallPieces, WALL_DEPTH, WALL_HALF, WALL_TOP } from "./course.js";
 
 // The obstacle courses in Three.js: platforms and castle masonry with the project's PBR
 // materials, a moving sea, decorations, the race machines, and the castle's traps both
@@ -98,7 +98,7 @@ function tiledBox(w, h, d, tile = 2.5) {
 }
 
 export function createCourseView(scene, id) {
-  const L = courseLayout(id), castle = id === CASTLE_ID, race = id === RACE_ID, wallMode = id === WALL_ID, lastMode = id === LAST_ID;
+  const L = courseLayout(id), castle = id === CASTLE_ID, race = id === RACE_ID, wallMode = id === WALL_ID, plankMode = id === PLANK_ID;
   const colorMode = id === COLOR_ID, hexMode = id === HEX_ID, hillMode = id === HILL_ID, tagMode = id === TAG_ID;
   const root = new T.Group();
   root.name = "Course " + id;
@@ -226,7 +226,7 @@ export function createCourseView(scene, id) {
   const containerMats = tagMode ? [0xc8402f, 0x2f6fb8, 0x3c9a5a, 0xe08a2a].map((c) => new T.MeshStandardMaterial({ color: c, map: ribTex, metalness: 0.35, roughness: 0.6 })) : [];
   if (ribTex) ribTex.wrapS = ribTex.wrapT = T.RepeatWrapping;
   for (const b of L.blocks) {
-    if (b.kind === "disc" || (colorMode && b.tone === "neon")) continue;
+    if (b.kind === "disc" || (colorMode && b.tone === "neon") || plankMode) continue;
     const w = b.x1 - b.x0, d = b.z1 - b.z0, h = b.top - BASE;
     if (hillMode || tagMode) {
       arenaBlock(b, w, d);
@@ -411,6 +411,8 @@ export function createCourseView(scene, id) {
     return g;
   }
   const tileMeshes = [];
+  const warnCapMat = new T.MeshStandardMaterial({ color: 0xff7a5c, map: m.cobble.map, normalMap: m.cobble.normalMap, emissive: new T.Color(0xff2a1a), roughness: 0.7 });
+  const warnCap = [warnCapMat, warnCapMat, warnCapMat, warnCapMat, warnCapMat, warnCapMat];
   if (wallMode) {
     billboard(0, -40, "HOLE IN THE WALL", { bg: "#d6336c", accent: "#ffd43b" }, 16, 10);
     // Lamps and flags stand in the water beside the stage, clear of the walls' path.
@@ -428,42 +430,52 @@ export function createCourseView(scene, id) {
       b.userData.bob = z * 0.3 + x;
     }
   }
-  if (lastMode) {
-    const ringMats = [m.deckOrange, painted(0x2fb9a6), m.deck, m.deckBlue];
-    const hTile = 0.7;
-    for (const tile of L.tiles) {
-      const shape = new T.Shape(), gap = tile.r0 ? 0.05 : 0, a0 = tile.a0 + gap / Math.max(1, tile.r1), a1 = tile.a1 - gap / Math.max(1, tile.r1);
-      if (!tile.r0) shape.absarc(0, 0, tile.r1 - gap, 0, TAU, false);
-      else {
-        shape.absarc(0, 0, tile.r1 - gap, a0, a1, false);
-        shape.absarc(0, 0, tile.r0 + gap, a1, a0, true);
-      }
-      const geo = keep(new T.ExtrudeGeometry(shape, { depth: hTile, bevelEnabled: false, curveSegments: tile.r0 ? 6 : 32 }));
-      geo.rotateX(Math.PI / 2);
-      geo.computeVertexNormals();
-      // Planar UVs in metres for the plate texture.
-      const pos = geo.attributes.position, uv = geo.attributes.uv;
-      for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 2.5, pos.getZ(i) / 2.5);
-      const mat = ringMats[tile.ring].clone();
-      mat.emissive = new T.Color(0xff2a1a);
-      mat.emissiveIntensity = 0;
-      const mesh = add(root, geo, mat, 0, L.floorY, 0);
-      // The hazard trim on the outer rim.
-      tileMeshes[tile.i] = { mesh, mat, tile };
+  // Plank bridges: stone pillars that sink, planks that slide into their housings.
+  const padViews = [], plankViews = [];
+  if (plankMode) {
+    const H = PAD_SIZE / 2, capMat = [painted(0x2fb9a6), painted(0xffb02e), painted(0x41b6ff)];
+    for (const q of L.pads) {
+      const g = new T.Group();
+      g.position.set(q.x, 0, q.z);
+      const pillar = box(g, m.granite, 0, (L.floorY - 0.5 + BASE - 3) / 2, 0, PAD_SIZE - 0.3, L.floorY - 0.5 - BASE + 3, PAD_SIZE - 0.3, 2.2);
+      const cap = cobbleCap(capMat[(q.row + q.col) % 3]);
+      const top = box(g, cap, 0, L.floorY - 0.25, 0, PAD_SIZE, 0.5, PAD_SIZE, 1.6);
+      // A ring of studs round the cap so its edge reads from far away.
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cyl(top, m.white, sx * (H - 0.18), 0.27, sz * (H - 0.18), 0.12, 0.12, 0.08, 10);
+      root.add(g);
+      padViews.push({ g, top, pillar, cap });
     }
-    // The column under the centre and a rim of floats.
-    cyl(deco, m.concrete, 0, (L.floorY - 0.7 + BASE) / 2, 0, 2.8, 3.4, L.floorY - 0.7 - BASE, 32);
-    for (let k = 0; k < 24; k++) {
-      const a = k * TAU / 24, r = L.radius + 3.5;
+    for (const k of L.planks) {
+      const g = new T.Group();
+      const mat = m.planks.clone();
+      mat.emissive = new T.Color(0xffc928);
+      mat.emissiveIntensity = 0;
+      const len = k.to - k.from;
+      const board = box(g, mat, 0, -0.09, 0, len, 0.18, PLANK_W, 1.2);
+      // Rails of rope-coloured trim along both edges.
+      for (const e of [-1, 1]) box(board, m.hazard, 0, 0.1, e * (PLANK_W / 2 - 0.04), len, 0.03, 0.08, 1.2);
+      root.add(g);
+      plankViews.push({ g, board, mat, k, len });
+      // The housing on each pad edge the plank slides into.
+      for (const end of [k.from, k.to]) {
+        const hx = k.axis === "x" ? end + (end === k.from ? -0.25 : 0.25) : k.at, hz = k.axis === "z" ? end + (end === k.from ? -0.25 : 0.25) : k.at;
+        box(root, m.iron, hx, L.floorY - 0.35, hz, k.axis === "x" ? 0.5 : PLANK_W + 0.3, 0.3, k.axis === "x" ? PLANK_W + 0.3 : 0.5);
+      }
+    }
+    for (let k = 0; k < 28; k++) {
+      const a = k * TAU / 28, r = 17;
       const b = cyl(deco, k % 2 ? m.red : m.white, Math.cos(a) * r, 0.35, Math.sin(a) * r, 0.5, 0.6, 1.2, 14);
       b.userData.bob = k * 0.7;
     }
-    billboard(0, -18, "LAST STAND", { bg: "#14324a", accent: "#ff7a2f" }, 14, 9);
-    for (const a of [0.5, 2.6, 3.9, 5.5]) {
-      const x = Math.cos(a) * (L.radius + 1.6), z = Math.sin(a) * (L.radius + 1.6);
+    billboard(0, -16, "PLANK BRIDGES", { bg: "#2a1a12", accent: "#ffc928", fg: "#ffe7a0" }, 14, 9);
+    for (const [x, z] of [[-12, -12], [12, -12], [-12, 12], [12, 12]]) {
       cyl(deco, m.white, x, L.floorY / 2, z, 0.3, 0.35, L.floorY, 10);
-      cloths.push(flag(x, z, a > 3 ? m.blueCloth : m.cloth, 6));
+      cloths.push(flag(x, z, x > 0 ? m.blueCloth : m.cloth, 6));
     }
+  }
+  function cobbleCap(paint) {
+    // Cobbles on top, a painted band to tell the pads apart.
+    return [paint, paint, m.cobble, paint, paint, paint];
   }
 
   // ---- The newer arenas' own blocks ----
@@ -944,6 +956,27 @@ export function createCourseView(scene, id) {
       g.userData.mat.depthWrite = g.userData.mat.opacity > 0.99;
     }
     for (const [key, g] of wallPool) if (!liveWalls.has(key)) { root.remove(g); g.userData.mat.dispose(); wallPool.delete(key); }
+    if (padViews.length && frame?.pads) {
+      for (const st of frame.pads) {
+        const v = padViews[st.i];
+        v.g.position.y = -st.down * 7 + (st.warn > 0 ? Math.sin(clock * 40 + st.i) * 0.03 * st.warn : 0);
+        v.g.visible = st.down < 0.99;
+        const scale = st.half / (PAD_SIZE / 2);
+        v.top.scale.set(scale, 1, scale);
+        const flash = st.warn > 0 ? (0.35 + 0.45 * st.warn) * (0.55 + 0.45 * Math.sin(clock * 14)) : 0;
+        v.top.material = flash > 0 ? warnCap : v.cap;
+        warnCapMat.emissiveIntensity = 0.3 + 0.5 * Math.abs(Math.sin(clock * 9));
+      }
+      for (const st of frame.planks) {
+        const v = plankViews[st.i], k = v.k, [lo, hi] = plankSpan(L, state.course?.plan, k, st.extent), n = hi - lo;
+        v.g.visible = n > 0.02;
+        v.board.scale.x = Math.max(0.001, n / v.len);
+        const mid = (lo + hi) / 2;
+        if (k.axis === "x") v.g.position.set(mid, L.floorY, k.at);
+        else { v.g.position.set(k.at, L.floorY, mid); v.g.rotation.y = Math.PI / 2; }
+        v.mat.emissiveIntensity = st.warn > 0 ? 0.25 + 0.45 * Math.abs(Math.sin(clock * 11)) : 0;
+      }
+    }
     if (tileMeshes.length) {
       const states = new Map((frame?.tiles ?? []).map((tile) => [tile.i, tile]));
       for (const entry of tileMeshes) {
