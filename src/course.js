@@ -35,8 +35,8 @@ export const COURSE_INFO = Object.freeze({
     id: CASTLE_ID, title: "机关古堡", english: "TRAP CASTLE", icon: "castle", art: "course-castle",
     action: "一人操控机关，其余人闯过古堡",
     line: "一名操控者在塔楼上布置滚石、弹簧拳、翻板、地刺等机关并亲手触发，其余挑战者各有 3 条命，闯到王座即赢。",
-    tip: "操控者：开局 20 秒先布置，点地面放机关，点已放好的机关触发，能量会慢慢回满。挑战者：机关触发前会闪光预警，看准时机冲过去；第一个到终点的人下一回合当操控者。",
-    warning: 20, impact: 150,
+    tip: "操控者：开局 35 秒先布置，点地面放机关，点已放好的机关触发，能量会慢慢回满。挑战者：机关触发前会闪光预警，看准时机冲过去；第一个到终点的人下一回合当操控者。",
+    warning: 35, impact: 150,
   }),
   [WALL_ID]: Object.freeze({
     id: WALL_ID, title: "人形穿墙", english: "HOLE IN THE WALL", icon: "wall", art: "course-wall",

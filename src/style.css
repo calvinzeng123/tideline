@@ -2568,7 +2568,7 @@ dialog p.setup-note {
 .course-traps small::after { content: " 能量"; font-family: var(--body); }
 .course-help { margin: 0; font-size: 12px; color: #d9c79f; text-align: center; }
 body.warden #world { cursor: crosshair; }
-body.warden .mobile-controls, body.warden #stick { display: none; }
+body.warden .mobile-controls, body.warden .touch-controls { display: none; }
 @media (max-width: 720px) {
   .course-traps { grid-template-columns: repeat(5, minmax(52px, 1fr)); }
   .course-traps b { font-size: 11px; }

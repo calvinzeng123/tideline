@@ -123,7 +123,7 @@ export function controls(
   canvas.addEventListener(
     "pointerdown",
     (e) => {
-      if (!getLookEnabled() || lookId !== null) return;
+      if (!getLookEnabled(e) || lookId !== null) return;
       view.lastInputAt = performance.now();
       lookId = e.pointerId;
       lookX = e.clientX;

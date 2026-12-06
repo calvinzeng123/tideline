@@ -194,7 +194,7 @@ function createActors(scene, camera, map, canvas) {
         support: (x, z, y) => gone(x, z) ? -Infinity : insideCabin ? cabinWalkHeight(state.cabin, x, z, y) : map.walkHeight(x, z, y, state.destroyed),
       });
       decorate?.(a, p);
-      a.label.visible = p.id !== selfId && !(import.meta.env.MODE === "shots" && window.__hideLabels);
+      a.label.visible = p.id !== selfId && !(view?.hideBotLabels && (p.isBot || p.name?.startsWith("BOT"))) && !(import.meta.env.MODE === "shots" && window.__hideLabels);
       if (a.label.visible) {
         const compact = canvasW <= 600 || canvasH <= 500;
         const aspect = a.label.userData.aspect;

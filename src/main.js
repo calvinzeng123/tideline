@@ -98,10 +98,12 @@ const input = controls(
         state.phase !== "result" &&
         !following,
     ),
-  () => Boolean(world && session && !modal.open && state?.phase !== "result"),
+  // On a phone the warden's fingers pan, pinch and twist the castle map instead (see below).
+  (e) => Boolean(world && session && !modal.open && state?.phase !== "result") && !(e?.pointerType === "touch" && wardenLocal()),
   () => touchLayout.sensitivity / 100,
 );
 input.view.firstPerson = read("camera", "third") === "first";
+input.view.hideBotLabels = read("bot-labels", "hide") === "hide";
 const sceneModule = () => import("./world.js");
 function notice(text) {
   $("#toast").textContent = text;
@@ -389,13 +391,18 @@ function settings() {
     '<label class="setting-row">画质<select id="quality"><option value="auto">自适应</option><option value="low">流畅</option><option value="high">高画质</option></select></label><div class="setting-row"><span>环境与提示音</span><button class="button secondary" data-action="sound">' +
       icon(sound ? "sound" : "mute") +
       (sound ? "已开启" : "已关闭") +
-      '</button></div><label class="setting-row">视角<select id="camera-mode"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><div class="setting-row"><span>手机操作</span><button class="button secondary" data-action="touch-layout">自定义触控布局</button></div>',
+      '</button></div><label class="setting-row">视角<select id="camera-mode"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><label class="setting-row">电脑队员名牌<select id="bot-labels"><option value="hide">隐藏</option><option value="show">显示</option></select></label><div class="setting-row"><span>手机操作</span><button class="button secondary" data-action="touch-layout">自定义触控布局</button></div>',
     "settings",
   );
   $("#camera-mode").value = input.view.firstPerson ? "first" : "third";
   $("#camera-mode").onchange = (e) => {
     input.view.firstPerson = e.target.value === "first";
     save("camera", e.target.value);
+  };
+  $("#bot-labels").value = input.view.hideBotLabels ? "hide" : "show";
+  $("#bot-labels").onchange = (e) => {
+    input.view.hideBotLabels = e.target.value === "hide";
+    save("bot-labels", e.target.value);
   };
   $("#quality").value = quality;
   $("#quality").onchange = (e) => {
@@ -1545,7 +1552,7 @@ function courseHud(local, me, time) {
       ? "布置阶段：选好机关，点击地面放置。挑战者还被关在城门后"
       : "看准挑战者的位置，点击机关触发（每次 " + FIRE_COST + " 能量）";
     distance = local.phase === "warning" ? time + " s" : "";
-    detail = "当前：" + (kind ? kind.name + "（" + kind.cost + " 能量）" : "未选机关") + "　机关 " + c.traps.length + "/" + MAX_TRAPS + "　WASD 平移视角 · 拖动旋转 · 滚轮缩放";
+    detail = "当前：" + (kind ? kind.name + "（" + kind.cost + " 能量）" : "未选机关") + "　机关 " + c.traps.length + "/" + MAX_TRAPS + (matchMedia("(pointer:coarse)").matches ? "　单指拖动地图 · 双指缩放旋转" : "　WASD 平移视角 · 拖动旋转 · 滚轮缩放");
     if (c.notice && c.t - c.notice.t < 1.6) { objective = c.notice.text; urgent = true; }
     return { objective, distance, detail, urgent };
   }
@@ -1758,17 +1765,60 @@ function courseToolPanel(local, me) {
     b.setAttribute("aria-pressed", String(b.dataset.trap === courseTools.kind));
     b.disabled = c.energy < trapById[b.dataset.trap].cost;
   }
-  el.querySelector(".course-help").textContent = local.phase === "warning"
+  const touch = matchMedia("(pointer:coarse)").matches;
+  el.querySelector(".course-help").textContent = (local.phase === "warning"
     ? "布置阶段 · 点击地面放置「" + trapById[courseTools.kind].name + "」"
-    : "点击闪着白光的机关触发 · 灰色的在冷却 · 也可以继续放置";
+    : "点击闪着白光的机关触发 · 灰色的在冷却 · 也可以继续放置") +
+    (touch ? " · 单指拖动地图，双指缩放和旋转" : " · WASD 移动视角，拖动旋转，滚轮缩放");
 }
 function wardenLocal() {
   const c = state?.course;
   return c && session && c.warden === session.id && (state.phase === "warning" || state.phase === "impact") ? c : null;
 }
+// The warden's fingers: one drags the map, two pinch to zoom and twist to turn it. A tap places.
+const wardenTouches = new Map();
+let wardenPinch = null;
+function pinchOf() {
+  const [a, b] = [...wardenTouches.values()];
+  return { d: Math.hypot(b.x - a.x, b.y - a.y), a: Math.atan2(b.y - a.y, b.x - a.x) };
+}
 canvas.addEventListener("pointerdown", (e) => {
-  if (wardenLocal()) courseTools.down = { x: e.clientX, y: e.clientY, at: performance.now() };
+  if (!wardenLocal()) return;
+  courseTools.down = { x: e.clientX, y: e.clientY, at: performance.now() };
+  if (e.pointerType !== "touch") return;
+  wardenTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  canvas.setPointerCapture?.(e.pointerId);
+  if (wardenTouches.size >= 2) { courseTools.down = null; wardenPinch = pinchOf(); }
 });
+canvas.addEventListener("pointermove", (e) => {
+  const t = wardenTouches.get(e.pointerId);
+  if (!t || !wardenLocal()) return;
+  const dx = e.clientX - t.x, dy = e.clientY - t.y;
+  t.x = e.clientX;
+  t.y = e.clientY;
+  const view = input.view;
+  view.lastInputAt = performance.now();
+  if (wardenTouches.size >= 2) {
+    const now = pinchOf();
+    if (wardenPinch && now.d > 10) {
+      view.zoom = Math.max(0.5, Math.min(2.3, (view.zoom || 1) * wardenPinch.d / now.d));
+      view.yaw += Math.atan2(Math.sin(now.a - wardenPinch.a), Math.cos(now.a - wardenPinch.a));
+    }
+    wardenPinch = now;
+    return;
+  }
+  // Drag the ground with the finger: screen right and up, turned by the view's yaw.
+  const L = courseLayout(wardenLocal().id), pan = view.pan || (view.pan = { x: 0, z: L.gateZ - 22 });
+  const k = 30 * (view.zoom || 1) * 2.2 / Math.max(300, canvas.clientHeight), yaw = view.yaw || 0;
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw), fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  pan.x = Math.max(-24, Math.min(24, pan.x - (rx * dx - fx * dy) * k));
+  pan.z = Math.max(L.finishZ - 12, Math.min(8, pan.z - (rz * dx - fz * dy) * k));
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+  canvas.addEventListener(type, (e) => {
+    wardenTouches.delete(e.pointerId);
+    wardenPinch = wardenTouches.size >= 2 ? pinchOf() : null;
+  });
 canvas.addEventListener("pointerup", (e) => {
   const c = wardenLocal(), down = courseTools.down;
   courseTools.down = null;
