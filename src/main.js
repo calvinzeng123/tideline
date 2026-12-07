@@ -67,6 +67,16 @@ let callSign = read(
   "name",
   "生存者 " + String(Math.floor(Math.random() * 900) + 100),
 );
+// How the in-round controls look: a backing behind them (0 = none) and their overall visibility.
+const hudLook = {
+  fill: Math.max(0, Math.min(100, Number(read("hud-fill", "0")) || 0)),
+  opacity: Math.max(20, Math.min(100, Number(read("hud-opacity", "100")) || 100)),
+};
+function applyHudLook() {
+  document.documentElement.style.setProperty("--hud-fill", String(hudLook.fill / 100));
+  document.documentElement.style.setProperty("--hud-opacity", String(hudLook.opacity / 100));
+}
+applyHudLook();
 let quality = read("quality", "auto"),
   sound = false,
   currentDialog = "",
@@ -404,6 +414,9 @@ function choice(id, label, options, value) {
     options.map(([v, text]) => '<button type="button" role="radio" data-value="' + v + '" aria-checked="' + (v === value) + '">' + text + "</button>").join("") +
     "</div></div>";
 }
+function slider(id, label, value, min = 0) {
+  return '<label class="setting-row setting-slider"><span>' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="100" step="5" value="' + value + '"><output for="' + id + '">' + value + "%</output></label>";
+}
 function settings() {
   show(
     "设置",
@@ -415,7 +428,10 @@ function settings() {
       '</section><section class="setting-group"><h3>' + icon(sound ? "sound" : "mute") + '声音与操作</h3>' +
       choice("sound", "环境与提示音", [["on", "开"], ["off", "关"]], sound ? "on" : "off") +
       '<div class="setting-row"><span>手机触控按键</span><button class="button secondary" data-action="touch-layout">' + icon("grid") + '自定义布局</button></div>' +
-      '<p class="setting-note">设置自动保存在这台设备上。</p></section></div>',
+      '</section><section class="setting-group hud-looks"><h3>' + icon("target") + '局内按键</h3>' +
+      slider("hud-fill", "按键底色", hudLook.fill) + slider("hud-opacity", "按键可见度", hudLook.opacity, 20) +
+      '<div class="hud-preview" aria-hidden="true"><span class="hud-sample">' + icon("jump") + '</span><span class="hud-sample">' + icon("enter") + '</span><span class="hud-sample item">◎<small>护盾</small></span></div>' +
+      '<p class="setting-note">0% 底色就是完全透明。设置自动保存在这台设备上。</p></section></div>',
     "settings",
   );
   const apply = {
@@ -424,6 +440,14 @@ function settings() {
     "bot-labels": (v) => { input.view.hideBotLabels = v === "hide"; save("bot-labels", v); },
     sound: (v) => { if ((v === "on") !== sound) toggleSound(v === "on"); },
   };
+  for (const [id, key] of [["hud-fill", "fill"], ["hud-opacity", "opacity"]]) {
+    $("#" + id).oninput = (e) => {
+      hudLook[key] = Number(e.target.value);
+      e.target.nextElementSibling.textContent = hudLook[key] + "%";
+      applyHudLook();
+      save("hud-" + key, String(hudLook[key]));
+    };
+  }
   for (const group of body.querySelectorAll(".segmented")) {
     group.onclick = (e) => {
       const b = e.target.closest("button[data-value]");

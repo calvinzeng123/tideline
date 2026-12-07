@@ -60,7 +60,7 @@ function enhance(track) {
   const lens = document.createElement("span");
   lens.className = "glass-lens";
   lens.setAttribute("aria-hidden", "true");
-  track.prepend(lens);
+  track.append(lens);
   // A strip drawn afresh (the dialog re-renders on every choice) slides from where its
   // predecessor's lens stood.
   const before = lastLeft.get(trackKey(track));

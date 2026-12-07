@@ -211,24 +211,30 @@ button.radar {
    faint ring so a thumb can find its centre. */
 #game :is(.glass-icon, #jump, #door-action, #use-item, #item-swap, #crew-signal, button.radar,
   #spectate-panel, #spectate-panel button, #watch-list button, .item-bar-grid button, .item-bar-head button):not(#_) {
-  background: transparent;
-  border-color: transparent;
+  background: rgba(8, 14, 12, calc(var(--hud-fill, 0) * 0.6));
+  border-color: rgba(255, 255, 255, calc(var(--hud-fill, 0) * 0.45));
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   animation: none;
+  opacity: var(--hud-opacity, 1);
   color: #fff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 8px rgba(0, 0, 0, 0.45);
 }
 #game :is(.glass-icon, #jump, #door-action, #use-item, #item-swap, #crew-signal) svg,
 #game #use-item .use-icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 6px rgba(0, 0, 0, 0.4)); }
 #game :is(.glass-icon, #jump, #door-action, #use-item, #item-swap, #spectate-panel button, .item-bar-grid button):not(#_):hover {
-  background: transparent; border-color: transparent; box-shadow: none; transform: none;
+  box-shadow: none; transform: none;
+}
+/* Inside the spectate strip and the quick bar the buttons sit on a sheet already. */
+#game :is(#spectate-panel button, .item-bar-grid button, .item-bar-head button, #watch-list button):not(#_) {
+  background: transparent; border-color: transparent; opacity: 1;
 }
 #game :is(#jump, #door-action, #use-item, #item-swap, .glass-icon):not(#_):active { transform: scale(0.9); }
 #game #stick:not(#_) {
-  background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 14, 12, calc(var(--hud-fill, 0) * 0.5)); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, calc(0.18 + var(--hud-fill, 0) * 0.3));
+  opacity: var(--hud-opacity, 1);
 }
 #game #stick:not(#_) i {
   background: rgba(255, 255, 255, 0.16); border: 0; box-shadow: none;
@@ -238,7 +244,7 @@ button.radar {
 #game #use-item:not(#_) .use-count, #game #use-item:not(#_) kbd {
   background: transparent; border: 0; color: #ffe28a; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
-#game #use-item.empty:not(#_) { opacity: 0.75; }
+#game #use-item.empty:not(#_) { opacity: calc(var(--hud-opacity, 1) * 0.75); }
 #game #item-swap:not(#_) { color: #ffe9a6; }
 #game #item-swap[aria-expanded="true"]:not(#_) { color: #f4d35e; }
 /* The quick bar keeps a plain dark sheet so its labels read; its tiles are bare. */
@@ -261,3 +267,48 @@ button.radar {
   color: #fff;
   transition: transform 0.25s var(--glass-spring), color 0.2s;
 }
+
+/* Settings: sliders for the in-round controls, with a live sample of them over a scene. */
+.setting-slider input[type="range"] { flex: 1; min-width: 90px; min-height: 0; padding: 0; border: 0; background: none; accent-color: var(--lime); }
+.setting-slider output { width: 3.2em; text-align: right; font-size: 13px; color: #dfe7e0; }
+.hud-preview {
+  display: flex; gap: 14px; justify-content: center; align-items: center; margin: 6px 0 2px; padding: 12px;
+  border-radius: 12px; background: linear-gradient(135deg, #8fb3c9, #c9d6cf 45%, #5d7466);
+}
+.hud-sample {
+  width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: rgba(8, 14, 12, calc(var(--hud-fill, 0) * 0.6));
+  border: 1px solid rgba(255, 255, 255, calc(var(--hud-fill, 0) * 0.45));
+  opacity: var(--hud-opacity, 1);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
+}
+.hud-sample svg { width: 22px; height: 22px; }
+.hud-sample.item { color: #ffe28a; font-size: 20px; line-height: 1; grid-template-rows: auto auto; align-content: center; }
+.hud-sample.item small { font-size: 10px; color: #fff; }
+.settings-grid .hud-looks { grid-column: 1 / -1; }
+@media (max-height: 540px) and (orientation: landscape) {
+  .settings-grid .hud-looks { grid-column: auto; }
+  .hud-preview { padding: 6px; }
+  .hud-sample { width: 38px; height: 38px; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #modal:has(.settings-grid) { width: min(960px, calc(100vw - 16px)); }
+  .settings-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .setting-group { padding: 2px 10px 4px; }
+  .setting-group .setting-row > span { font-size: 13px; }
+  .setting-slider { flex-wrap: wrap; row-gap: 0; }
+  .setting-slider > span { flex-basis: 100%; }
+  .hud-looks .setting-note { display: none; }
+  .segmented button { min-width: 38px; padding: 2px 7px; font-size: 12px; }
+}
+.settings-grid > * { min-width: 0; }
+.setting-slider input[type="range"] { width: 0; }
+@media (max-width: 600px) {
+  .settings-grid { grid-template-columns: minmax(0, 1fr); }
+  #modal:has(.settings-grid) { width: calc(100vw - 20px); padding-left: 16px; padding-right: 16px; }
+}
+@media (max-width: 760px) {
+  .topbar nav { padding: 3px; gap: 0; }
+  .topbar nav button { height: 30px; padding: 0 10px; font-size: 13px; }
+}
+@media (max-width: 380px) { .topbar nav button { padding: 0 7px; font-size: 12px; } }
