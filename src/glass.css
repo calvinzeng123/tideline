@@ -312,3 +312,9 @@ button.radar {
   .topbar nav button { height: 30px; padding: 0 10px; font-size: 13px; }
 }
 @media (max-width: 380px) { .topbar nav button { padding: 0 7px; font-size: 12px; } }
+
+/* The round's controls are bare icons now, so a thumb landing just off one still counts:
+   the hit area reaches past the drawn button. Long presses never select or call out. */
+#game { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#jump::after { content: ""; position: absolute; inset: -16px; border-radius: 50%; }
+#stick::after { content: ""; position: absolute; inset: -14px; border-radius: 50%; }

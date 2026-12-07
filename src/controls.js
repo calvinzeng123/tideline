@@ -82,11 +82,24 @@ export function controls(
     knob.style.transform =
       "translate(" + axisX * max + "px," + axisZ * max + "px)";
   }
+  function releaseStick() {
+    if (stickId !== null && stick.hasPointerCapture(stickId)) stick.releasePointerCapture(stickId);
+    stickId = null;
+    axisX = axisZ = 0;
+    knob.style.transform = "";
+  }
+  function releaseLook() {
+    if (lookId !== null && canvas.hasPointerCapture(lookId)) canvas.releasePointerCapture(lookId);
+    lookId = null;
+  }
   stick.addEventListener(
     "pointerdown",
     (e) => {
-      if (!getInputEnabled() || stickId !== null) return;
+      if (!getInputEnabled()) return;
       e.preventDefault();
+      // A new thumb on the stick always takes it: an old touch the browser never ended
+      // must not leave it pushed and locked.
+      if (stickId !== null && stickId !== e.pointerId) releaseStick();
       stickId = e.pointerId;
       stick.setPointerCapture(stickId);
       adjustStick(e);
@@ -120,10 +133,41 @@ export function controls(
     },
     options,
   );
+  // Safari treats a held thumb as a long press (selection loupe, callout) and two thumbs as a
+  // pinch: either cancels the touches and can zoom the page so the buttons drift from under
+  // the fingers. The play surfaces claim their touches outright.
+  const game = canvas.closest("#game") || document;
+  const claimed = (t) => t instanceof Element && (t === canvas || t.closest("#stick, #jump, #use-item"));
+  game.addEventListener("touchstart", (e) => { if (claimed(e.target)) e.preventDefault(); }, { ...options, passive: false });
+  game.addEventListener("touchmove", (e) => { if (claimed(e.target)) e.preventDefault(); }, { ...options, passive: false });
+  game.addEventListener("contextmenu", (e) => e.preventDefault(), options);
+  for (const type of ["gesturestart", "gesturechange"])
+    document.addEventListener(type, (e) => { if (!document.querySelector("#game")?.hidden) e.preventDefault(); }, { ...options, passive: false });
+  // Every way a touch can end lets go, not only the capture event, which some mobile
+  // browsers skip after a system gesture or a long press.
+  for (const type of ["pointerup", "pointercancel"]) {
+    window.addEventListener(type, (e) => {
+      if (e.pointerId === stickId) releaseStick();
+      if (e.pointerId === lookId) releaseLook();
+    }, options);
+  }
+  // With no finger left on the glass, nothing can still be held.
+  for (const type of ["touchend", "touchcancel"]) {
+    window.addEventListener(type, (e) => {
+      if (e.touches.length) return;
+      if (stickId !== null) releaseStick();
+      if (lookId !== null) releaseLook();
+    }, options);
+  }
   canvas.addEventListener(
     "pointerdown",
     (e) => {
-      if (!getLookEnabled(e) || lookId !== null) return;
+      if (!getLookEnabled(e)) return;
+      if (lookId !== null) {
+        if (e.pointerType !== "touch") return;
+        // On a phone a second look finger replaces a stale one rather than being ignored.
+        releaseLook();
+      }
       view.lastInputAt = performance.now();
       lookId = e.pointerId;
       lookX = e.clientX;
