@@ -240,7 +240,7 @@ function createActors(scene, camera, map, canvas) {
     const watchers = new Map();
     const lookout = view.overview && Number.isFinite(state.safeSeed) ? towerFor(state.safeSeed) : null;
     if (tower) tower.group.visible = !!lookout;
-    if (lookout) lookout.batch.update(step, {}, camera);
+    if (lookout) lookout.batch.update(step, { doors: state.safeWorld?.doors || {} }, camera);
     if (lookout) {
       const onField = new Set(players.map((p) => p.id));
       const everyone = Array.isArray(state.players) ? state.players : Object.values(state.players || {});
@@ -715,7 +715,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     if (
       hazardFor(state,"quake")?.quake &&
       state.phase === "impact" &&
-      !view.reducedMotion
+      !view.reducedMotion && !view.overview
     ) {
       const field=hazardFor(state,"quake");
       const envelope=field.quake.aftershock ? quakeMotionAt(field.quake,state.elapsed,camera.position.x,camera.position.z).level : 1;
@@ -725,8 +725,10 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
     }
     const bedShock =
       groundFX?.update(state, fault.plan, camera.position, low) || 0;
-    let structuralShock = view.reducedMotion ? 0 : bedShock * 0.85;
-    if(!view.reducedMotion&&state.phase==="impact"){
+    // The lookout tower stands clear of the quake: a spectator there watches without the shake.
+    const steady = view.reducedMotion || view.overview;
+    let structuralShock = steady ? 0 : bedShock * 0.85;
+    if(!steady&&state.phase==="impact"){
       for(const hit of state.fractures||[]){
         const age=state.elapsed-hit.at;
         if(age<0||age>.63||!(hit.stage==="break"||hit.stage==="drop"))continue;
@@ -739,7 +741,7 @@ export function createWorld(canvas, { quality = "auto", seed = 0, mapKind = "fie
       }
     }
     camera.lookAt(look);
-    roll=THREE.MathUtils.damp(roll,view.reducedMotion?0:structuralShock*Math.sin(time*28)*.026,10,step);
+    roll=THREE.MathUtils.damp(roll,steady?0:structuralShock*Math.sin(time*28)*.026,10,step);
     camera.rotateZ(roll);
     terrain.update(camera,low,state);
     sinkholes.update(state, time);
@@ -905,12 +907,12 @@ function createAirWorld(canvas, seed, quality, flight) {
     const gone=inCabin ? (x,z)=>!Number.isFinite(cabinFloorAt(cabin,x,z)) : ()=>false;
     actors.update(dt,state,view,players,gone,clock,items.dress);
     items.update(state, dt);
-    const remaining = !inCabin && state.phase==="warning" && !view.reducedMotion && !view.firstPerson &&
+    const remaining = !inCabin && state.phase==="warning" && !view.reducedMotion && !view.firstPerson && !view.overview &&
       !(view.lastInputAt>=openedAt) ? Math.max(0,1-clock/2.45) : 0;
     const blend=remaining*remaining*(3-2*remaining);
     camera.position.lerp(overview,blend);
     aim.copy(actors.look).lerp(focus,blend);
-    if (inCabin && !view.reducedMotion) {
+    if (inCabin && !view.reducedMotion && !view.overview) {
       const pose=cabinPose(seed,cabinTime,cabin?.kind);
       // The shell is our reference frame. The viewer's head lags the cabin motion.
       camera.position.x+=pose.ax*.009;

@@ -809,7 +809,8 @@ function processState(next) {
     worldSeed = key;
     clearFieldDisplay();
   }
-  const poseKey = areaKey + "/" + subject?.id;
+  // On the tower the view belongs to the spectator, not to whichever runner is being followed.
+  const poseKey = areaKey + "/" + (following && overview ? "tower:" + session?.id : subject?.id);
   if (cameraRound !== poseKey) {
     const me = subject;
     const goal = map.lookAt || map.LIGHTHOUSE || { x: 0, z: 0 };
@@ -1086,9 +1087,9 @@ function interactDoor() {
       return;
     }
   }
-  if (activeDoor && !following && !modal.open && session && state?.phase !== "result") {
-    const local = localScene(state, cameraPlayer());
-    session.door(activeDoor.id, !local.doors?.[activeDoor.id]);
+  if (activeDoor && (!following || onTower()) && !modal.open && session && state?.phase !== "result") {
+    const doors = onTower() ? state.safeWorld?.doors : localScene(state, cameraPlayer()).doors;
+    session.door(activeDoor.id, !doors?.[activeDoor.id]);
   }
 }
 window.addEventListener("keydown", (e) => {
@@ -1320,6 +1321,8 @@ function updateHUD() {
   $("#item-hint > span").textContent = shove ? "推人" : itemDef ? "使用" + itemDef.name : "";
   const waiting = own.spectating && state.mapKind === "field";
   const watching = waiting && following;
+  // Knocked out, there is nothing to use an item on.
+  if (waiting) { key.hidden = true; $("#item-swap").hidden = true; $("#item-hint").hidden = true; }
   const me = cameraPlayer();
   const local = localScene(state, me);
   const fromTower = local.mapKind === "safe" && state.mapKind === "field";
@@ -1517,7 +1520,12 @@ function updateHUD() {
   $("#objective-distance").textContent = distance;
   $("#telemetry").textContent = detail;
   $("#telemetry").hidden = !detail;
-  if (watching) {
+  if (watching && overview) {
+    // On the tower a spectator walks the safe island's landmark: its doors open as anywhere else.
+    const safe = { ...state.safeWorld, mapKind: "safe", flight: null };
+    updateInteraction(getMap(state.safeSeed, "safe"), own, safe);
+    lastHp = null;
+  } else if (watching) {
     activeDoor = null;
     $("#door-action").hidden = true;
     lastHp = null;
@@ -1987,7 +1995,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // Screenshot builds only (vite --mode shots): a handle on the live game for scripted views.
-if (import.meta.env.MODE === "shots") window.__tideline = { get state() { return state; }, get session() { return session; }, get view() { return input.view; } };
+if (import.meta.env.MODE === "shots") window.__tideline = { get state() { return state; }, get session() { return session; }, get view() { return input.view; }, get following() { return following; }, get overview() { return overview; }, get world() { return world; } };
 
 function tick(now) {
   if (!world || !session) return;

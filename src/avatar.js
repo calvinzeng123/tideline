@@ -216,10 +216,11 @@ export function createRescuer(slot = 0) {
         }
       });
       for (const [name, downFlex, jumpFlex] of [
-        ["LeftLeg", 0.35, 0.36],
-        ["RightLeg", 0.13, 0.58],
-        ["LeftUpLeg", -0.2, -0.16],
-        ["RightUpLeg", -0.04, -0.32],
+        // The jump tuck is the same on both sides: legs come up together, not split.
+        ["LeftLeg", 0.35, 0.42],
+        ["RightLeg", 0.13, 0.42],
+        ["LeftUpLeg", -0.2, -0.22],
+        ["RightUpLeg", -0.04, -0.22],
       ]) {
         const bone = model.getObjectByName(name);
         if (bone)
@@ -270,7 +271,10 @@ export function createRescuer(slot = 0) {
     const before = gait;
     gait = M.damp(gait, wanted, wanted > gait ? 6.5 : 9, dt);
     acceleration = M.damp(acceleration, (gait - before) / Math.max(dt, 1e-4), 8, dt);
-    const moving = M.smoothstep(gait, 0.15, 0.9);
+    air = M.damp(air, airborne ? 1 : 0, 11, dt);
+    // In the air the stride is frozen, so fade it out: the legs gather under the body instead
+    // of hanging split mid-step.
+    const moving = M.smoothstep(gait, 0.15, 0.9) * (1 - 0.9 * air);
     const running = M.smoothstep(gait, 1.8, 3.2);
     const stride = M.lerp(WALK_STRIDE, RUN_STRIDE, running);
     if (!airborne) phase = (phase + (dt * gait) / stride) % 1;
@@ -297,7 +301,6 @@ export function createRescuer(slot = 0) {
     lastVy = vy;
     takeoff = M.damp(takeoff, 0, 9, dt);
     compress = M.damp(compress, 0, 6.5, dt);
-    air = M.damp(air, airborne ? 1 : 0, 11, dt);
     const rising = M.clamp(vy / 5, 0, 1);
     const tuck = air * (0.45 + 0.55 * rising) * (1 - takeoff);
 
